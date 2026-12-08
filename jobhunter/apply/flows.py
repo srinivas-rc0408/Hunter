@@ -258,6 +258,15 @@ def single_page(page, db: DB, job: dict, resume: Path | None, cover: str | None,
 
 
 # ── LinkedIn Easy Apply ────────────────────────────────────────────────────
+def _unfollow_company(page) -> None:
+    try:
+        label = _in(page, LI_MODAL, "label[for='follow-company-checkbox']")
+        if label.is_visible() and _in(page, LI_MODAL, "input#follow-company-checkbox").is_checked():
+            label.click(timeout=2000)
+    except Exception as err:
+        log.warning("flows: couldn't untick LinkedIn 'follow company': %s", err)
+
+
 def linkedin(page, db: DB, job: dict, resume: Path | None, cover: str | None, dry: bool) -> Outcome:
     if "login" in page.url or "authwall" in page.url or "signup" in page.url:
         return Outcome("failed", "linkedin", why="not logged in: run `hunt login linkedin` once")
@@ -303,13 +312,7 @@ def linkedin(page, db: DB, job: dict, resume: Path | None, cover: str | None, dr
     for step in range(15):
         page.wait_for_timeout(1200)
         _li_ready(page)
-        # untick "follow company" (it's on by default)
-        try:
-            fc = _in(page, LI_MODAL, "input#follow-company-checkbox")
-            if fc.count() and fc.is_checked():
-                _in(page, LI_MODAL, "label[for='follow-company-checkbox']").click()
-        except Exception as err:
-            log.warning("flows: couldn't untick LinkedIn 'follow company': %s", err)
+        _unfollow_company(page)
         _li_resume(page, resume)
         res = B.fill_form(page, job, resume, root=LI_MODAL, cover_text=cover)
         all_fills.fills += res.fills
@@ -374,12 +377,7 @@ def _linkedin_check(page, db: DB, job: dict, resume: Path | None, cover: str | N
             return Outcome("applied" if B.succeeded(page) else "needs_you", "linkedin",
                            why="sent" if B.succeeded(page) else "the Easy Apply window was closed",
                            learned=len(saved_all))
-        try:
-            fc = _in(page, LI_MODAL, "input#follow-company-checkbox")
-            if fc.count() and fc.is_checked():
-                _in(page, LI_MODAL, "label[for='follow-company-checkbox']").click()
-        except Exception as err:
-            log.warning("flows: couldn't untick LinkedIn 'follow company': %s", err)
+        _unfollow_company(page)
         _li_resume(page, resume)
         res = B.fill_form(page, job, resume, root=LI_MODAL, cover_text=cover, skip_jh=seen)
         seen |= {f.field["jh"] for f in res.fills}

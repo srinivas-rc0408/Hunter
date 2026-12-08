@@ -12,6 +12,51 @@ from .db import DB
 from .notify import apply_link, job_card, pages
 
 
+HELP = """<b>🎯 JobHunter</b> · <b>just type what you want</b>: <i>find ML intern jobs in Bengaluru posted this week</i>,
+<i>what does the Birlasoft job need that I don't have?</i>, <i>mark ab12cd34 as interview</i> (a change waits for your ✅ Confirm tap)
+Commands work too, with or without the slash: <i>top 5</i>, <i>govt karnataka</i>, or just a company name
+
+<b>Jobs</b>
+/today · posted in the last 3 days · <code>today 2</code> next page
+/top · best open jobs · <code>top 5</code>
+/search · any open job by role, skill or company · <code>search python intern</code>
+/company · one company: every open role, news, your applications · <code>company Zoho</code>
+/intel · what a company hires for, from our scans + 90 days of news · <code>intel Birlasoft</code>
+Paste any company or job link (or <i>tell me about Zoho</i>) · a full profile, every fact with its source
+/deadlines · every last date in the next 14 days
+/brief · the morning brief now
+
+<b>Govt</b>
+/govt · open notices, eligible first · <code>govt karnataka</code>, <code>govt central</code>, <code>govt all</code>
+<code>govt isro</code>, <code>govt kpsc</code>, <code>govt engineer</code> · search govt notices only
+/eligible · posts you can apply to now
+
+<b>One job</b> (tap the links on a card)
+/show_&lt;id&gt; · why it matched · /form_&lt;id&gt; · every filled field
+/fix_&lt;id&gt; · change a field · <code>/fix_ab12cd34 3 15 days</code>
+📱 /check_&lt;id&gt; · apply from your phone: the apply link + your details to copy
+✅ /applied_&lt;id&gt; · tell me you applied (from the phone or anywhere)
+💻 /laptop_&lt;id&gt; · open it in the bot browser on the laptop · /approve_&lt;id&gt; · submit as shown
+/skip_&lt;id&gt; · /queue_&lt;id&gt; · /applied_&lt;id&gt; · /interview_&lt;id&gt; · /ghosted_&lt;id&gt; · /offer_&lt;id&gt; (or tap the buttons under a card)
+
+<b>You</b>
+/stats · applied today, this week, total, interviews, offers, response rate
+/outcomes · response and interview rate by source, role and week (tap the buttons on a job card to record them)
+/applied · every application with its date, application ID and form link
+/mail · application emails sorted: offers, interviews, tests, rejections · <code>mail 30</code>
+/sheet · the Excel tracker (every application + email replies), updated now
+   🤝 <code>ref ab12cd34 Priya Sharma</code> · you asked Priya for a referral · <code>ref done ab12cd34</code> · she referred you · /ref · all of them
+   <i>add a column Referral</i> · <i>put 'asked Rahul' in Referral for ab12cd34</i> · <i>remove ab12cd34 from the sheet</i> · <i>show hidden</i>
+💰 <i>how much would a fresher AI engineer get at Zoho?</i> · an estimate with sources and confidence, never the posting's pay
+/review · forms waiting for you · /questions · then <code>answer 1 Yes</code>
+/dream · <code>dream Zoho</code> (★ +15, watched) · /dreams · <code>undream Zoho</code>
+/watch · add a company to every scan · <code>watch Bosch</code>
+/resume · the current resume (send a PDF to replace it)
+
+<b>System</b>
+/health · every check, ✓/✗ with the exact fix · /scan · scan now · /ping · alive?"""
+
+
 def _e(s) -> str:
     return html.escape(str(s or ""), quote=False)
 

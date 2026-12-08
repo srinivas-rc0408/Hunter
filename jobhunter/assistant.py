@@ -406,7 +406,13 @@ def _parse(raw: str) -> dict | None:
         obj = json.loads(t[a:b + 1])
     except ValueError:
         return None
-    return obj if isinstance(obj, dict) and ("answer" in obj or "tool" in obj) else None
+    if not isinstance(obj, dict):
+        return None
+    if "answer" in obj:
+        return obj if isinstance(obj["answer"], str) and obj["answer"].strip() and "tool" not in obj else None
+    if not isinstance(obj.get("tool"), str) or obj["tool"] not in TOOLS:
+        return None
+    return obj if isinstance(obj.get("args", {}), dict) else None
 
 
 def _call(fn, db: DB, ctx: dict | None, args: dict, **extra):

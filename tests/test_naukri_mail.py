@@ -2,6 +2,7 @@
 Naukri's own job alert emails instead: parsed into jobs with their apply links, scored and filtered like any scan."""
 import unittest
 from email.message import EmailMessage
+from email.utils import formatdate
 from pathlib import Path
 from unittest import mock
 
@@ -23,7 +24,7 @@ from test_mail import FakeIMAP  # noqa: E402
 def alert_mail(sender="recommendationnc@naukri.com", html=None):
     m = EmailMessage()
     m["From"], m["Subject"] = f"Naukri <{sender}>", "Asha, New Job Opportunities for Intern"
-    m["Date"], m["Message-ID"] = "Mon, 23 Nov 2026 20:51:20 +0530", f"<{sender}-1@naukri>"
+    m["Date"], m["Message-ID"] = formatdate(localtime=True), f"<{sender}-1@naukri>"
     m.set_content("Seize all job opportunities of this week!")
     m.add_alternative(html if html is not None else FIX.read_text(), subtype="html")
     return m.as_bytes()

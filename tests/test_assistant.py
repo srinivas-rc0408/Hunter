@@ -331,6 +331,9 @@ class Chat(unittest.TestCase):
         self.assertEqual(kw["provs"], ("nvidia",))
         self.assertTrue(kw["valid"]('{"answer": "hi"}'))
         self.assertFalse(kw["valid"]("Sure! Here is what I think"))
+        for invalid in ({"answer": []}, {"answer": " "}, {"tool": []}, {"tool": "invented"},
+                        {"tool": "skip", "args": "job id"}, {"answer": "done", "tool": "skip"}):
+            self.assertFalse(kw["valid"](json.dumps(invalid)))
 
     def test_question_about_a_posting_uses_its_text(self):
         self.fake.plans = {r"does .* need java\?": {"tool": "job_details", "args": {"id": self.birla.id[:8]}}}

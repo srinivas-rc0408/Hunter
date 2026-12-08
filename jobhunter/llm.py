@@ -103,7 +103,7 @@ TIMEOUT = {"ollama": 240, "nvidia": 45}      # first Ollama call loads the model
 FALLBACK_MODELS = 2                           # extra models tried per provider before moving on
 
 _GONE: set[str] = set()    # models that answered 404/410 this run
-_PICKED: dict = {}          # cache: prov -> resolved or None (resolved on first use only)
+_PICKED: dict[str, tuple[float, dict | None]] = {}  # provider -> (expiry, model discovery result)
 _DEAD: set[str] = set()     # keys refused with 401/403 this run
 _REST: dict[str, float] = {}  # key -> time it may be used again (after 429)
 _TURN: dict[str, int] = {}  # round-robin start per provider
@@ -223,10 +223,17 @@ def chain() -> list[str]:
 
 def _providers(only=None) -> list[dict]:
     """only: providers to use (the chat assistant passes ("nvidia",), so Ollama is never even probed)."""
+    providers = []
     for p in chain():
-        if (only is None or p in only) and p not in _PICKED:
-            _PICKED[p] = _resolve(p)
-    return [_PICKED[p] for p in chain() if (only is None or p in only) and _PICKED.get(p)]
+        if only is not None and p not in only:
+            continue
+        expiry, provider = _PICKED.get(p, (0, None))
+        if time.monotonic() >= expiry:
+            provider = _resolve(p)
+            _PICKED[p] = (time.monotonic() + (3600 if provider else 60), provider)
+        if provider:
+            providers.append(provider)
+    return providers
 
 
 def available() -> bool:
@@ -235,10 +242,10 @@ def available() -> bool:
 
 def status() -> list[dict]:
     """One row per provider in the chain, for `hunt doctor` / `hunt llm` (no chat calls)."""
-    _providers()
+    live = {p["prov"]: p for p in _providers()}
     rows = []
     for prov in chain():
-        r = _PICKED.get(prov)
+        r = live.get(prov)
         n = len(keys(prov))
         if r:
             note = f"{len(r['ids'])} models live"
@@ -302,11 +309,15 @@ def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900
     """Reply text, or None if every key, model and provider failed.
     models: cloud models to try first, in order (the assistant's fastest valid-JSON picks); timeout: per cloud call;
     provs: only these providers; valid(text) -> bool: a reply that fails it counts as a failure (next model)."""
-    for p in _providers(provs):
+    providers = _providers(provs)
+    for p in providers:
         prov = p["prov"]
         order = p["models"]
         if models and prov != "ollama":
-            order = [m for m in models if m in p["ids"]] or order
+            preferred = [m for m in models if m in p["ids"] and m not in _GONE]
+            if preferred:
+                fallback = [m for m in order if m not in preferred and m not in _GONE]
+                order = preferred + fallback[:1]
         for model in [m for m in order if m not in _GONE]:
             ks = _usable(prov) if prov != "ollama" else [None]
             if prov != "ollama" and not ks:
@@ -339,6 +350,6 @@ def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900
                 break
             if not next_model and prov != "ollama" and not _usable(prov):
                 break
-    if _providers(provs):
+    if providers:
         _mark_down(True)                                # configured, and nothing answered
     return None

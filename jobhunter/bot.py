@@ -42,53 +42,8 @@ KNOWN = {"start", "help", "menu", "brief", "top", "today", "new", "govt", "deadl
          "questions", "answer", "ping", "form", "fix", "approve", "check", "laptop", "dream", "undream", "dreams", "resume", "mail", "sheet",
          "ref", "outcomes", *STATUS_CMDS}
 
-HELP = """<b>🎯 JobHunter</b> · <b>just type what you want</b>: <i>find ML intern jobs in Bengaluru posted this week</i>,
-<i>what does the Birlasoft job need that I don't have?</i>, <i>mark ab12cd34 as interview</i> (a change waits for your ✅ Confirm tap)
-Commands work too, with or without the slash: <i>top 5</i>, <i>govt karnataka</i>, or just a company name
-
-<b>Jobs</b>
-/today · posted in the last 3 days · <code>today 2</code> next page
-/top · best open jobs · <code>top 5</code>
-/search · any open job by role, skill or company · <code>search python intern</code>
-/company · one company: every open role, news, your applications · <code>company Zoho</code>
-/intel · what a company hires for, from our scans + 90 days of news · <code>intel Birlasoft</code>
-Paste any company or job link (or <i>tell me about Zoho</i>) · a full profile, every fact with its source
-/deadlines · every last date in the next 14 days
-/brief · the morning brief now
-
-<b>Govt</b>
-/govt · open notices, eligible first · <code>govt karnataka</code>, <code>govt central</code>, <code>govt all</code>
-<code>govt isro</code>, <code>govt kpsc</code>, <code>govt engineer</code> · search govt notices only
-/eligible · posts you can apply to now
-
-<b>One job</b> (tap the links on a card)
-/show_&lt;id&gt; · why it matched · /form_&lt;id&gt; · every filled field
-/fix_&lt;id&gt; · change a field · <code>/fix_ab12cd34 3 15 days</code>
-📱 /check_&lt;id&gt; · apply from your phone: the apply link + your details to copy
-✅ /applied_&lt;id&gt; · tell me you applied (from the phone or anywhere)
-💻 /laptop_&lt;id&gt; · open it in the bot browser on the laptop · /approve_&lt;id&gt; · submit as shown
-/skip_&lt;id&gt; · /queue_&lt;id&gt; · /applied_&lt;id&gt; · /interview_&lt;id&gt; · /ghosted_&lt;id&gt; · /offer_&lt;id&gt; (or tap the buttons under a card)
-
-<b>You</b>
-/stats · applied today, this week, total, interviews, offers, response rate
-/outcomes · response and interview rate by source, role and week (tap the buttons on a job card to record them)
-/applied · every application with its date, application ID and form link
-/mail · application emails sorted: offers, interviews, tests, rejections · <code>mail 30</code>
-/sheet · the Excel tracker (every application + email replies), updated now
-   🤝 <code>ref ab12cd34 Priya Sharma</code> · you asked Priya for a referral · <code>ref done ab12cd34</code> · she referred you · /ref · all of them
-   <i>add a column Referral</i> · <i>put 'asked Rahul' in Referral for ab12cd34</i> · <i>remove ab12cd34 from the sheet</i> · <i>show hidden</i>
-💰 <i>how much would a fresher AI engineer get at Zoho?</i> · an estimate with sources and confidence, never the posting's pay
-/review · forms waiting for you · /questions · then <code>answer 1 Yes</code>
-/dream · <code>dream Zoho</code> (★ +15, watched) · /dreams · <code>undream Zoho</code>
-/watch · add a company to every scan · <code>watch Bosch</code>
-/resume · the current resume (send a PDF to replace it)
-
-<b>System</b>
-/health · every check, ✓/✗ with the exact fix · /scan · scan now · /ping · alive?"""
-
-
 from .bot_views import (  # noqa: E402,F401  (re-exported: other modules and tests use bot.<name>)
-    _e, mobile_apply, _line, _paged, _today, _stats, _deadlines, _PICK, _COMPANY_PAGES, _clock_ist,
+    HELP, _e, mobile_apply, _line, _paged, _today, _stats, _deadlines, _PICK, _COMPANY_PAGES, _clock_ist,
     _choices, _company_cmd, _fact, _company_report, _ref, offline_note)
 
 
@@ -349,19 +304,6 @@ def handle(text: str, db: DB | None = None, chat: str = "", progress=None) -> st
         assistant.ensure(db)
         return assistant._finish(db, {"chat": chat or str(env("TELEGRAM_CHAT_ID") or "me"),
                                       "progress": progress or (lambda s: None)}, t, "search_jobs", {"query": arg}, "")
-        words = [w for w in re.split(r"\s+", arg.lower()) if w and not w.isdigit()]
-        page = int(next((w for w in arg.split() if w.isdigit()), 1))
-        sql = ("SELECT * FROM jobs WHERE status IN ('new','alerted','queued','needs_you') AND (deadline IS NULL OR deadline >= ?)"
-               + "".join(" AND LOWER(title || ' ' || company || ' ' || COALESCE(description, '')) LIKE ?" for _ in words)
-               + " ORDER BY (LOWER(title || ' ' || company) LIKE ?) DESC, dream DESC, score DESC LIMIT 60")
-        from .db import _row
-        rows = [_row(r) for r in db.c.execute(sql, (str(dt.date.today()), *[f"%{w}%" for w in words], f"%{words[0]}%"))]
-        if not rows:
-            return f"<b>🔎 {_e(arg)}</b>\nno open jobs match. Try fewer words, or <code>company {_e(arg)}</code> for a live check."
-        from .notify import govt_card
-        cards = [govt_card(j) if j["kind"] == "govt" else job_card(j, db) for j in rows]
-        return _paged(f"<b>🔎 {_e(' '.join(words))}: {len(rows)}{'+' if len(rows) == 60 else ''} open</b>", cards,
-                      f"/search {' '.join(words)}", page)
     if cmd == "show":
         j = db.get(jid) if jid else None
         if not j:
@@ -369,7 +311,7 @@ def handle(text: str, db: DB | None = None, chat: str = "", progress=None) -> st
         rs = "\n".join("• " + _e(r[:140]) for r in (j.get("reasons") or [])[:8])
         return (f"{_line(j)}\n{_e(j.get('location'))} · status <b>{_e(j['status'])}</b>\n{rs}\n"
                 f"<a href=\"{html.escape(j['url'] or '', quote=True)}\">Open posting</a>\n/skip_{j['id'][:8]} · /queue_{j['id'][:8]}")
-    if cmd == "applied" and not jid:                   # bare "applied": your applications, newest first
+    if cmd == "applied" and not inline_id and (not arg or re.fullmatch(r"\d{1,3}", arg)):
         rows = db.query(status=["applied", "interview", "offer", "rejected", "ghosted"], limit=100000)
         rows = sorted(((db.applied_on(j["id"]) or j.get("status_at") or "", j) for j in rows), key=lambda x: x[0], reverse=True)
         if not rows:
@@ -384,7 +326,7 @@ def handle(text: str, db: DB | None = None, chat: str = "", progress=None) -> st
         page = int(arg) if arg.isdigit() else 1
         return _paged(f"<b>Your applications: {len(rows)}</b>", lines, "/applied", page)
     if cmd in STATUS_CMDS:
-        j = db.get(jid) if jid else None
+        j = db.get(jid) if re.fullmatch(r"[0-9a-f]{6,16}", jid) else None
         if not j:
             return f"Usage: /{cmd} &lt;id&gt;"
         db.set_status(j["id"], STATUS_CMDS[cmd], "telegram")
@@ -436,9 +378,10 @@ def _send_resume(api: str, chat: str) -> None:
         return
     try:
         with open(r, "rb") as fh:
-            requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
+            response = requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
                           "caption": f"Every application uploads this ({r.name}). Send a new PDF to replace it."},
                           files={"document": (r.name, fh, "application/pdf")})
+            response.raise_for_status()
     except (OSError, requests.RequestException) as exc:
         send(api, chat, f"couldn't send it: {type(exc).__name__}")
 
@@ -489,17 +432,18 @@ def _reply(api: str, chat: str, text: str) -> None:
         try:
             x = write()
             with open(x, "rb") as fh:
-                requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
+                response = requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
                               "caption": "Your applications and email replies, updated just now."},
                               files={"document": (x.name, fh,
                                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+                response.raise_for_status()
         except Exception as exc:
-            send(api, chat, f"couldn't make the sheet: {_e(type(exc).__name__)}: {_e(str(exc)[:200])}")
+            send(api, chat, f"Couldn't send the sheet ({type(exc).__name__}). Try /sheet again.")
+            return
         log(f"{text[:40]!r} → sheet sent")
         return
     if reply == "__RESUME__":
         _send_resume(api, chat)
-        log(f"{text[:40]!r} → resume sent")
         return
     parts = reply if isinstance(reply, list) else [reply]       # long replies come as whole pages
     ok = all([send(api, chat, p) for p in parts])
@@ -522,19 +466,15 @@ def _tick(api: str = "", chat: str = "") -> None:
         log(f"urgent tick failed: {type(exc).__name__}: {exc}")
 
 
-def run() -> None:
-    from concurrent.futures import ThreadPoolExecutor
-    tok, chat = env("TELEGRAM_BOT_TOKEN"), str(env("TELEGRAM_CHAT_ID") or "")
-    if not tok or not chat:
-        sys.exit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
-    api = f"https://api.telegram.org/bot{tok}"
-    from .morning import load_state, save_state
-    offset = load_state().get("tg_offset", 0)
+def _configure(api: str, chat: str) -> bool:
     try:
         me = requests.get(f"{api}/getMe", timeout=20).json()
-        if not me.get("ok"):
+        if me.get("error_code") in (401, 404):
             sys.exit(f"Telegram refused the token: {me.get('description')}. Fix TELEGRAM_BOT_TOKEN in .env.")
-        requests.post(f"{api}/deleteWebhook", timeout=20, json={"drop_pending_updates": False})  # webhooks block polling
+        if not me.get("ok"):
+            log(f"getMe refused: {me.get('error_code')}")
+            return False
+        requests.post(f"{api}/deleteWebhook", timeout=20, json={"drop_pending_updates": False}).raise_for_status()
         requests.post(f"{api}/setMyCommands", timeout=20, json={"commands": [
             {"command": c, "description": d} for c, d in [
                 ("today", "jobs posted in the last 3 days"), ("top", "best open jobs"), ("search", "search open jobs: search python"),
@@ -543,14 +483,37 @@ def run() -> None:
                 ("eligible", "govt posts you can apply to"), ("deadlines", "last dates in the next 14 days"),
                 ("brief", "morning brief now"), ("review", "forms waiting for approval"),
                 ("questions", "questions only you can answer"), ("stats", "applied, interviews, response rate"), ("health", "is everything working? fixes"), ("scan", "scan now"),
-                ("ping", "is the bot alive"), ("help", "all commands")]]})
+                ("ping", "is the bot alive"), ("help", "all commands")]]}).raise_for_status()
         log(f"bot @{me['result'].get('username')} running for chat {chat[-4:].rjust(4, '*')}")
-    except requests.RequestException as exc:
+        return True
+    except (requests.RequestException, ValueError) as exc:
         log(f"startup: Telegram unreachable ({type(exc).__name__}); retrying in the loop")
+        return False
+
+
+def run() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    tok, chat = env("TELEGRAM_BOT_TOKEN"), str(env("TELEGRAM_CHAT_ID") or "")
+    if not tok or not chat:
+        sys.exit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
+    api = f"https://api.telegram.org/bot{tok}"
+    from .morning import load_state, save_state
+    state = load_state()
+    bot_id = tok.partition(":")[0]
+    resume = state.get("tg_offset", 0) if state.get("tg_bot", bot_id) == bot_id else 0
+    offset = 0
+    last_update = 0.0
+    configured = False
     pool = ThreadPoolExecutor(max_workers=3)   # a slow /company never blocks /help
     fails, down = 0, None                   # down: (wall time, monotonic) of the first failed poll
     ticked = 0.0
     while True:
+        if not configured:
+            configured = _configure(api, chat)
+        # Telegram keeps pending updates for 24 h and can reseed IDs after a week idle.
+        # A higher offset would acknowledge a new, lower ID without delivering it.
+        if offset and time.time() - last_update >= 86400:
+            offset = 0
         if time.time() - ticked > 60:        # 🚨 urgent alerts: 2 h / 6 h reminders, unpin once applied or skipped
             ticked = time.time()
             pool.submit(_tick, api, chat)
@@ -570,7 +533,7 @@ def run() -> None:
             if r.get("error_code") == 401:
                 sys.exit("Token revoked or wrong: fix TELEGRAM_BOT_TOKEN in .env, then restart the bot.")
             if r.get("error_code") == 409:   # another `hunt bot` or a webhook is polling the same token
-                requests.post(f"{api}/deleteWebhook", timeout=20, json={})
+                configured = False
             time.sleep(min(60, 5 * fails))
             continue
         if fails:
@@ -579,9 +542,23 @@ def run() -> None:
             if note and send(api, chat, note):
                 log("sent the offline alert")
         fails, down = 0, None
-        for u in r.get("result", []):
+        updates = r.get("result", [])
+        if resume:
+            # On restart, skip already dispatched items only if the saved checkpoint
+            # is present in this pending batch. Older installs saved just tg_offset.
+            for i, update in enumerate(updates):
+                if update["update_id"] + 1 == resume:
+                    offset = resume
+                    updates = updates[i + 1:]
+                    break
+            resume = 0
+        if r.get("result"):
+            last_update = time.time()
+        else:
+            offset = 0  # Telegram has acknowledged the previous batch
+        for u in updates:
             offset = u["update_id"] + 1
-            save_state(tg_offset=offset)
+            save_state(tg_offset=offset, tg_bot=bot_id)
             if cq := u.get("callback_query"):          # an outcome button on a job card
                 from .outcomes import on_button
                 pool.submit(on_button, api, chat, cq)

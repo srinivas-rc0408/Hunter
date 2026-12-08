@@ -113,6 +113,9 @@ class Bot(unittest.TestCase):
         self.assertIn("Sarvam AI", handle(f"/show_{j.id[:8]}", db))
         self.assertIn("skipped", handle(f"/skip {j.id[:8]}", db))
         self.assertEqual(db.get(j.id)["status"], "skipped")
+        self.assertIn("Your applications", handle("/applied 2", db))
+        self.assertIn("Usage", handle("/applied %", db))
+        self.assertEqual(db.get(j.id)["status"], "skipped")
         out = handle(f"/interview_{j.id[:8]}@JobBot", db)
         self.assertIn("<b>interview</b>", out[0])
         self.assertIn("Interview prep", out[1])                          # the prep pack follows
@@ -146,6 +149,31 @@ class BotOffline(unittest.TestCase):
         from jobhunter.bot import offline_note
         self.assertIsNone(offline_note(0, 7199))
         self.assertIn("bot offline since", offline_note(0, 3 * 3600))
+
+    def test_restart_reads_pending_before_acknowledging(self):
+        from unittest import mock
+        from jobhunter import bot
+
+        def update(number, chat=1):
+            return {"update_id": number, "message": {"chat": {"id": chat}, "text": "/ping"}}
+
+        for saved in (999, 11):  # stale higher cursor, then a checkpoint inside the pending batch
+            with self.subTest(saved=saved):
+                polls = [mock.Mock(json=lambda: {"ok": True, "result": [update(10), update(11, 2), update(12)]}),
+                         mock.Mock(json=lambda: {"ok": True, "result": []}), KeyboardInterrupt()]
+                with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "42:t", "TELEGRAM_CHAT_ID": "1"}), \
+                        mock.patch.object(bot, "_configure", side_effect=[False, True]) as configure, \
+                        mock.patch("jobhunter.morning.load_state", return_value={"tg_offset": saved}), \
+                        mock.patch("jobhunter.morning.save_state") as save, \
+                        mock.patch.object(bot.requests, "get", side_effect=polls) as get, \
+                        mock.patch("concurrent.futures.ThreadPoolExecutor") as pool:
+                    with self.assertRaises(KeyboardInterrupt):
+                        bot.run()
+                self.assertEqual(configure.call_count, 2)
+                self.assertEqual([c.kwargs["params"]["offset"] for c in get.call_args_list], [0, 13, 0])
+                replies = [c.args[-1] for c in pool.return_value.submit.call_args_list if c.args[0] == bot._reply]
+                self.assertEqual(replies, ["/ping"] * (2 if saved == 999 else 1))
+                save.assert_called_with(tg_offset=13, tg_bot="42")
 
     def test_loop_sends_one_alert_on_recovery(self):
         from unittest import mock

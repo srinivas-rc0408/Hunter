@@ -114,6 +114,23 @@ class Chain(unittest.TestCase):
         self.assertEqual(self.llm.chat("s", "u"), "Hello from the model")
         self.assertEqual(self.llm.LAST["prov"], "ollama")
 
+    def test_offline_discovery_recovers_in_same_process(self):
+        os.environ["NVIDIA_API_KEY"] = "good"
+        clock = [100]
+        with unittest.mock.patch.object(self.llm.time, "monotonic", side_effect=lambda: clock[0]):
+            with unittest.mock.patch.object(self.llm, "_get_models", return_value=(0, None)):
+                self.assertIsNone(self.llm.chat("s", "u", provs=("nvidia",)))
+            clock[0] += 10
+            self.assertIsNone(self.llm.chat("s", "u", provs=("nvidia",)))
+            clock[0] += 60
+            self.assertEqual(self.llm.chat("s", "u", provs=("nvidia",)), "Hello from the model")
+
+    def test_retired_assistant_pick_uses_another_live_model(self):
+        os.environ["NVIDIA_API_KEY"] = "good"
+        Fake.retire_ds = True
+        self.assertEqual(self.llm.chat("s", "u", provs=("nvidia",), models=[Fake.models[0]]), "Hello from the model")
+        self.assertEqual([m for _, m, _ in Fake.log], Fake.models[:2])
+
     def test_nvidia_only_never_touches_ollama_and_wants_valid_replies(self):
         os.environ["NVIDIA_API_KEYS"] = "bad"
         self.llm.PRESETS["ollama"] = (self.base, "qwen3:4b")        # Ollama would answer, but isn't asked
