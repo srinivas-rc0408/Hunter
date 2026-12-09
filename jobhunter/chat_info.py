@@ -181,6 +181,22 @@ def respond(q, db, state, quoted=()):
         state.update(kind="hunter")
         return _jobhunter(q, not specific and bool(OVERVIEW.search(q) or PRODUCT.fullmatch(q)))
 
+    company_question = re.fullmatch(r"what does ([\w &.'-]{2,80}) do[?!. ]*", q, re.I)
+    if company_question and not named:
+        from . import companies
+        name = companies.cname(company_question[1])
+        entry = next((row for row in companies.directory() if name in
+                      {companies.cname(n) for n in [row["name"], *(row.get("aliases") or [])]}), None)
+        if entry:
+            info = companies.about(entry)
+            state.update(kind="company")
+            if info.get("description") and info.get("source"):
+                return (f"<b>{html.escape(entry['name'])}</b> · {html.escape(info['description'])}\n"
+                        f"Source · {html.escape(info['source'])}")
+            site = entry.get("domain")
+            return ("I couldn't verify a company description." +
+                    (f" Official site · https://{html.escape(site)}" if site else ""))
+
     if re.search(r"\b(?:target roles?|roles? (?:am i|i am|i.m|i) (?:targeting|looking for)|roles? (?:in|on) my profile)\b", q, re.I):
         roles = config.cfg("profile").get("targets", {}).get("roles") or []
         state.update(kind="targets")

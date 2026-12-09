@@ -126,7 +126,6 @@ def run_answers(path: Path = ANSWERS, handle=None) -> dict:
         for t in ("chat_turns", "chat_pending"):
             db.c.execute(f"DELETE FROM {t} WHERE chat=?", (chat,))
         db.c.commit()
-        assistant._CACHE.clear()
         t0 = time.time()
         try:
             out = handle(c["text"], db=db, chat=chat, progress=lambda s: None)

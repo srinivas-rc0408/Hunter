@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import textwrap
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -66,7 +67,7 @@ def mentioned(db: DB, t: str, most: int = 3) -> list[dict]:
     """The jobs this question names: by id, else by company (+ title words to pick the right posting), in the order named."""
     low = (t or "").lower()
     by_id = [j for i in HEXID.findall(low) if (j := db.get(i))]
-    if by_id:
+    if HEXID.search(low):
         return list({j["id"]: j for j in by_id}.values())[:most]
     jobish = bool(JOBISH.search(low))
     q = _words(low)
@@ -98,19 +99,34 @@ def mentioned(db: DB, t: str, most: int = 3) -> list[dict]:
 
 def passages(text: str, question: str, budget: int = 2500) -> str:
     """The posting whole when it fits; else its opening plus the sentences that answer the question, in order."""
-    text = " ".join((text or "").split())
+    text = (text or "").strip()
     if len(text) <= budget:
         return text
-    want = _words(question) | {w for k in topics(question) for w in TOPICS[k][1].split()}
-    parts = re.split(r"(?<=[.!?•])\s+|\s(?=#+\s)|\s(?=- )", text)
-    head, keep, used = parts[0][:400], set(), len(parts[0][:400])
-    hits = sorted(range(1, len(parts)), key=lambda i: -sum(w in parts[i].lower() for w in want))
-    for i in hits:
-        if not any(w in parts[i].lower() for w in want) or used + len(parts[i]) > budget:
-            continue
-        keep.add(i)
-        used += len(parts[i]) + 3
-    return " … ".join([head] + [parts[i] for i in sorted(keep)])
+    if budget < 8:
+        return text[:max(0, budget)]
+    topic_names = topics(question)
+    if ANALYSIS.search(question):
+        topic_names.append("eligibility")
+    anchors = {w for k in topic_names for w in TOPICS[k][1].split()}
+    query = _words(question)
+    parts = []
+    width = min(400, max(1, budget // 2 - 3))
+    for paragraph in re.split(r"\n+|(?<=[.!?•])\s+", text):
+        parts.extend(textwrap.wrap(paragraph, width=width, break_on_hyphens=False))
+    if not parts:
+        return ""
+    def score(part):
+        words = _words(part)
+        # Topic matches outweigh the company and title repeated in boilerplate.
+        return (sum(any(word.startswith(a) for word in words) for a in anchors), len(query & words))
+    selected = {0}
+    used = len(parts[0])
+    ranked = sorted(enumerate(map(score, parts)), key=lambda item: item[1], reverse=True)
+    for i, weight in ranked:
+        if i and weight != (0, 0) and used + 3 + len(parts[i]) <= budget:
+            selected.add(i)
+            used += 3 + len(parts[i])
+    return " … ".join(parts[i] for i in sorted(selected))
 
 
 # ── the job's own page ─────────────────────────────────────────────────────
@@ -161,8 +177,15 @@ def page(db: DB, url: str, timeout: float = 10, ttl: float = 86400) -> dict:
 
 def pages(db: DB, urls: list[str]) -> list[dict]:
     """Up to 3 pages at once, 10 s each (the browser fallback has its own 30 s)."""
+    def read(url):
+        worker_db = DB(db.path)
+        try:
+            return page(worker_db, url)
+        finally:
+            worker_db.c.close()
+
     with ThreadPoolExecutor(max_workers=3) as ex:
-        return list(ex.map(lambda u: page(DB(db.path), u), urls[:3]))
+        return list(ex.map(read, urls[:3]))
 
 
 # ── steps the model sees before it answers ─────────────────────────────────

@@ -53,7 +53,6 @@ class Wired(unittest.TestCase):
         from jobhunter import assistant
         from jobhunter.db import DB, Job
         self.db = DB(HOME / "data" / "ground.db")
-        assistant._CACHE.clear()
         j = Job("ML Intern", "Gen Labs", "Bengaluru", url="https://x.example/g", source="linkedin",
                 description="Python and PyTorch. Stipend ₹12,000 a month.", posted_at=str(dt.date.today()))
         self.db.upsert(j)

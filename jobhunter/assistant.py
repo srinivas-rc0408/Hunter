@@ -21,7 +21,7 @@ from . import answer, config, llm
 from .config import env
 from .util import log
 from .db import DB, _row
-from .notify import govt_card, job_card, mode_text, pages, pay_line, when_text
+from .notify import govt_card, job_card, mode_text, pages, pay_line, pay_text, when_text
 
 LIMIT = 3500
 STEPS = 4
@@ -63,9 +63,7 @@ def remember(db: DB, chat: str, role: str, text: str) -> None:
 
 
 _MORE: dict[str, list[str]] = {}        # chat → cards not shown yet ("more")
-_CACHE: dict[str, tuple[float, dict]] = {}
 _LIVE: dict[str, float] = {}             # query|place → last live search (at most one a day each)
-CACHE_SECS = 600
 
 
 # ── finding jobs ───────────────────────────────────────────────────────────
@@ -150,7 +148,7 @@ def live_scan(query: str, location: str, days: int | None = None, wait: float = 
 def _brief(j: dict) -> dict:
     """What the model sees of a job: never the whole DB row."""
     return {"id": j["id"][:8], "title": j["title"], "company": j["company"], "location": j.get("location") or "",
-            "mode": mode_text(j) or "not listed", "pay": pay_line(j), "posted": when_text(j), "score": j.get("score"),
+            "mode": mode_text(j) or "not listed", "pay": pay_text(j) if not j.get("pay_estimate") else "not listed by employer", "posted": when_text(j), "score": j.get("score"),
             "status": j["status"], "deadline": j.get("deadline")}
 
 
@@ -177,8 +175,8 @@ def find_job(db: DB, ref: str) -> dict | None:
     """An 8-hex id, or words of the title/company ('the Birlasoft job'): your applications first, then the best open."""
     ref = (ref or "").strip()
     m = re.search(r"\b[0-9a-f]{6,16}\b", ref.lower())
-    if m and (j := db.get(m.group(0))):
-        return j
+    if m:
+        return db.get(m.group(0))
     words = _words(ref)
     if not words:
         return None
@@ -424,15 +422,7 @@ def _call(fn, db: DB, ctx: dict | None, args: dict, **extra):
 
 def run_tool(db: DB, ctx: dict, name: str, args: dict) -> dict:
     fn = TOOLS[name][0]
-    key = name + json.dumps(args or {}, sort_keys=True)
-    hit = _CACHE.get(key)
-    if hit and time.time() - hit[0] < CACHE_SECS and name not in ("sheet_send", "company"):
-        if "more" in hit[1]:
-            _MORE[ctx["chat"]] = hit[1]["more"]          # "more" follows what's shown
-        return hit[1]
-    res = _call(fn, db, ctx, args)
-    _CACHE[key] = (time.time(), res)
-    return res
+    return _call(fn, db, ctx, args)
 
 
 # ── answers without the model when the intent is obvious ──────────────────
@@ -500,7 +490,6 @@ def reply(text: str, chat: str = "", db: DB | None = None, progress=None) -> str
     if YES.match(t):
         if not pend or time.time() - pend[0] > 900:
             return "Nothing is waiting for a yes. Tell me what to change."
-        _CACHE.clear()
         out = _call(TOOLS[pend[1]][0], db, None, json.loads(pend[2]), run=True)
         remember(db, chat, "user", t)
         remember(db, chat, "assistant", out if isinstance(out, str) else out[0])

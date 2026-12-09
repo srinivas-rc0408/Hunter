@@ -53,7 +53,6 @@ class Model:
 class Base(unittest.TestCase):
     def setUp(self):
         self.db = DB(HOME / "data" / f"ans-{self._testMethodName}.db")
-        assistant._CACHE.clear()
         self.artha = seed(self.db, "Machine Learning Engineer", "Artha Labs (part of Attention Tag)", desc=LONG)
         self.uni = seed(self.db, "Full Stack AI Engineer Intern", "Uniphore", desc="6 months. React and Python.")
         self.ciq = seed(self.db, "SDE Intern", "CommerceIQ", desc="LLM APIs, React, Node.")
@@ -84,6 +83,31 @@ class Named(Base):
         self.assertLessEqual(len(got), 2600)
         self.assertIn(STACK, got)                                      # the last sentence, 3,000+ characters in
         self.assertEqual(answer.passages("short posting", "x"), "short posting")
+
+    def test_late_duration_in_unpunctuated_posting(self):
+        posting = "Join our team " * 350 + "\nInternship duration: 6 months"
+        got = answer.passages(posting, "How long is the internship?", budget=210)
+        self.assertIn("6 months", got)
+        self.assertLessEqual(len(got), 210)
+
+    def test_unknown_id_does_not_select_another_job_at_the_employer(self):
+        self.assertEqual(answer.mentioned(self.db, "Uniphore intern role deadbeef"), [])
+
+    def test_follow_up_sees_changes_to_the_same_posting(self):
+        args = {"id": self.uni["id"]}
+        ctx = {"chat": "42", "q": "How long is the internship?"}
+        first = assistant.run_tool(self.db, ctx, "job_details", args)["data"]
+        self.db.c.execute("UPDATE jobs SET description=? WHERE id=?", ("Extended to 9 months", self.uni["id"]))
+        self.db.c.commit()
+        second = assistant.run_tool(self.db, ctx, "job_details", args)["data"]
+        self.assertIn("6 months", first["description"])
+        self.assertIn("9 months", second["description"])
+
+    def test_employer_pay_omits_market_and_board_estimates(self):
+        role = dict(self.uni, pay_min=None, pay_max=None, est_min=22000, est_max=25000)
+        self.assertEqual(assistant._brief(role)["pay"], "not listed")
+        role.update(pay_min=22000, pay_estimate="Indeed")
+        self.assertEqual(assistant._brief(role)["pay"], "not listed by employer")
 
     def test_the_model_sees_the_named_posting_before_it_answers(self):
         m = Model(lambda u: "TensorFlow and Kubeflow." if "Kubeflow" in u else "not in the posting")

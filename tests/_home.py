@@ -27,6 +27,7 @@ def make_home() -> Path:
     sp = home / "config" / "search.yaml"
     d = yaml.safe_load(sp.read_text())
     d["apply"]["typing_delay_ms"] = [0, 1]        # fast tests
+    d.setdefault("tracker", {})["xlsx"] = str(home / "Applications.xlsx")
     d["apply"]["headless"] = True
     d["apply"]["pause_range_sec"] = [0, 0]
     d["apply"]["mode"] = "basic_auto"            # most tests check the auto rules; check mode has its own tests

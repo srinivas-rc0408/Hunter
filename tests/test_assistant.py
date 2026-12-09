@@ -62,7 +62,6 @@ class FakeLLM:
 class Chat(unittest.TestCase):
     def setUp(self):
         self.db = DB(HOME / "data" / f"chat-{self._testMethodName}.db")
-        assistant._CACHE.clear()
         assistant._LIVE.clear()
         assistant._MORE.clear()
         self.intern = seed(self.db, "ML Intern", "Acme AI", desc="Machine learning intern: Python, PyTorch")

@@ -25,6 +25,15 @@ class Conversations(unittest.TestCase):
         out = bot.handle(q, self.db, chat, **kwargs)
         return out if isinstance(out, str) else "\n".join(out)
 
+    def test_company_question_uses_directory_alias_and_cites_source(self):
+        info = {"description": "Business software", "source": "https://example.org/company"}
+        with patch("jobhunter.companies.about", return_value=info):
+            reply = self.say("What does Zoho Corporation do?")
+        self.assertIn("Business software", reply)
+        self.assertIn(info["source"], reply)
+        with patch("jobhunter.companies.about", return_value={}):
+            self.assertIn("https://zoho.com", self.say("What does Zoho do?"))
+
     def test_project_conversation(self):
         self.assertIn("AEGIS", self.say("Tell me about my projects"))
         self.assertIn("LangGraph", self.say("Explain the first project"))
