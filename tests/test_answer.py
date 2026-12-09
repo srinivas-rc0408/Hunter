@@ -85,9 +85,9 @@ class Named(Base):
         self.assertEqual(answer.passages("short posting", "x"), "short posting")
 
     def test_explicit_duration_answers_without_a_model(self):
-        job = seed(self.db, "Analytics Intern (6 Months Internship)", "Example Analytics",
+        job = seed(self.db, "Full Stack Intern (6 Months Internship)", "Example Analytics",
                    desc="Previous experience of 12 months preferred.")
-        q = f"How long is the internship {job['id'][:8]}?"
+        q = "How long is the Example Analytics full stack internship?"
         with mock.patch("jobhunter.llm.chat", side_effect=AssertionError("unneeded model call")):
             out = handle(q, self.db, chat="42")
         self.assertIn(f"6 months [{job['id'][:8]}]", " ".join(out))

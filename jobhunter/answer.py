@@ -99,7 +99,7 @@ def mentioned(db: DB, t: str, most: int = 3) -> list[dict]:
 
 def stated_duration(job: dict, question: str) -> str | None:
     """Answer simple duration questions from explicit internship or contract labels."""
-    if topics(question) != ["duration"] or ANALYSIS.search(question):
+    if ANALYSIS.search(question):
         return None
     if not re.fullmatch(r"(?:how long is |what(?:'s| is) the duration of ).+", question, re.I):
         return None
