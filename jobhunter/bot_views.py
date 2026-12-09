@@ -12,6 +12,24 @@ from .db import DB
 from .notify import apply_link, job_card, pages
 
 
+COMMAND_MENU = {
+    "help": "Show commands and conversation examples", "start": "Get started", "menu": "Show the help menu",
+    "top": "Best open jobs", "today": "Recently posted jobs", "new": "Recently posted jobs",
+    "search": "Search open jobs by role or skill", "show": "Show a job by ID", "company": "Company openings and news",
+    "intel": "Company hiring patterns", "govt": "Government notices", "eligible": "Eligible government posts",
+    "deadlines": "Upcoming closing dates", "brief": "Morning brief", "stats": "Application statistics",
+    "outcomes": "Response and interview rates", "review": "Forms waiting for approval", "form": "Inspect a filled form",
+    "fix": "Correct a field", "approve": "Approve the reviewed form for submission", "check": "Open a mobile apply card",
+    "laptop": "Open a posting on the laptop", "queue": "Put a job in the queue", "skip": "Hide a job by ID",
+    "applied": "List applications or mark a job applied", "interview": "Mark an interview", "offer": "Record an offer",
+    "rejected": "Record a rejection", "ghosted": "Record no response", "questions": "List unanswered form questions",
+    "answer": "Save your answer to a numbered question", "watch": "Watch a company", "dream": "Add a dream company",
+    "dreams": "List dream companies", "undream": "Remove a dream company", "ref": "Track referrals",
+    "resume": "Get the current résumé", "mail": "View application email updates", "sheet": "Download the tracker",
+    "health": "Check system health", "ping": "Check whether the bot is online", "scan": "Start a scan",
+}
+
+
 HELP = """<b>🎯 JobHunter</b> · <b>just type what you want</b>: <i>find ML intern jobs in Bengaluru posted this week</i>,
 <i>what does the Birlasoft job need that I don't have?</i>, <i>mark ab12cd34 as interview</i> (a change waits for your ✅ Confirm tap)
 Commands work too, with or without the slash: <i>top 5</i>, <i>govt karnataka</i>, or just a company name

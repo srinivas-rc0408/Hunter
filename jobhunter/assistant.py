@@ -55,8 +55,8 @@ def history(db: DB, chat: str, n: int = 10) -> list[tuple[str, str]]:
 
 
 def remember(db: DB, chat: str, role: str, text: str) -> None:
-    plain = html.unescape(re.sub(r"<[^>]+>", "", text or ""))
-    db.c.execute("INSERT INTO chat_turns VALUES (?,?,?,?)", (chat, time.time(), role, plain[:600]))
+    plain = text if role == "user" else html.unescape(re.sub(r"<[^>]+>", "", text or ""))
+    db.c.execute("INSERT INTO chat_turns VALUES (?,?,?,?)", (chat, time.time(), role, plain[:4096] if role == "user" else plain[:600]))
     db.c.execute("DELETE FROM chat_turns WHERE chat=? AND at < (SELECT MIN(at) FROM (SELECT at FROM chat_turns "
                  "WHERE chat=? ORDER BY at DESC LIMIT 40))", (chat, chat))
     db.c.commit()
@@ -457,7 +457,13 @@ def route(text: str, db: DB, chat: str = "", models: list[str] | None = None) ->
 def _prompt(t: str, hist: list[tuple[str, str]], steps: list[dict]) -> str:
     user = ("Chat so far:\n" + "\n".join(f"{r}: {x}" for r, x in hist) + "\n\n" if hist else "") + f"User: {t}"
     if steps:
-        user += "\n\nTool results:\n" + json.dumps(steps, ensure_ascii=False, default=str)[:6000] + "\n\nNext JSON:"
+        evidence = []
+        for step in steps:
+            item = {k: v for k, v in step.items() if k not in ("show", "card")}
+            if item.get("result") == "shown":
+                item["result"] = [str(page)[:2500] for page in (step.get("show") or [])[:3]]
+            evidence.append(item)
+        user += "\n\nTool results:\n" + json.dumps(evidence, ensure_ascii=False, default=str) + "\n\nNext JSON:"
     return user
 
 

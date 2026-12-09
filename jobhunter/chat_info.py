@@ -26,6 +26,15 @@ DOC = Path(__file__).resolve().parents[1] / "README.md"
 SOURCE = "https://github.com/srinivas-rc0408/Hunter"
 
 
+def questions(text):
+    """Separate complete questions while keeping pasted descriptions and command arguments intact."""
+    text = (text or "").strip()
+    interrogative = r"(?:what|which|who|when|where|why|how|does|do|is|are|can|could)\b"
+    if text.startswith("/") or not re.match(interrogative, text, re.I):
+        return [text]
+    return re.split(r"(?<=\?)\s+(?=(?:and\s+)?" + interrogative + ")", text, flags=re.I)
+
+
 def card_ids(text):
     return list(dict.fromkeys(m.lower() for m in CARD.findall(text or "")))
 
@@ -95,10 +104,15 @@ def _select_facts(q, facts):
 def _project_card(p, q, overview):
     facts = _project_facts(p)
     if not overview:
-        if re.search(r"\b(?:tech(?:nology|nologies)?|stack|tools?|frameworks?)\b", q, re.I) and not re.search(r"\b(?:why|how|compare)\b", q, re.I):
-            facts = ["Stack: " + ", ".join(p["stack"])] if p.get("stack") else ["The résumé does not specify a stack."]
-        elif re.search(r"\b(?:when|date|timeline)\b", q, re.I):
-            facts = [str(p.get("date") or "The résumé does not specify a date.")]
+        stack = re.search(r"\b(?:tech(?:nology|nologies)?|stack|tools?|frameworks?)\b", q, re.I)
+        date = re.search(r"\b(?:when|dates?|timeline)\b", q, re.I)
+        broader = re.search(r"\b(?:why|how|compare|architecture|challenges?|results?|metrics?|limitations?)\b", q, re.I)
+        if (stack or date) and not broader:
+            facts = []
+            if stack:
+                facts.append("Stack: " + ", ".join(p["stack"]) if p.get("stack") else "The résumé does not specify a stack.")
+            if date:
+                facts.append(str(p.get("date") or "The résumé does not specify a date."))
         else:
             facts = _select_facts(q, facts)
     lines = [f"<b>{html.escape(p['name'])}</b>", *(html.escape(x) for x in facts)]

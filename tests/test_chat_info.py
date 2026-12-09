@@ -44,3 +44,25 @@ class Conversations(unittest.TestCase):
         self.assertIn("Example Lab", self.say("Give me all details", quoted=[self.job.id]))
         self.assertIn("JobHunter README", self.say("Explain the JobHunter project"))
         self.assertIn("AI/ML Engineer", self.say("Which roles am I targeting?"))
+
+    def test_multiple_questions_are_answered_in_order(self):
+        out = self.say("Which roles am I targeting?\nWhat projects are on my résumé?")
+        self.assertLess(out.index("AI/ML Engineer"), out.index("AEGIS"))
+
+    def test_command_menu_and_handlers_agree(self):
+        from jobhunter.bot_views import COMMAND_MENU
+        self.assertEqual(set(COMMAND_MENU), bot.KNOWN)
+        with patch("jobhunter.bot.subprocess.Popen") as launch, patch("jobhunter.health.checks", return_value=[]):
+            for command in COMMAND_MENU:
+                with self.subTest(command=command):
+                    reply = self.say("/" + command + "@TestBot")
+                    self.assertTrue(reply.strip())
+                    self.assertNotIn("Unknown command", reply)
+        self.assertTrue(launch.called)
+
+    def test_full_user_text_persists(self):
+        from jobhunter import assistant
+        assistant.ensure(self.db)
+        msg = "Posting: <junior>\n" + "detail " * 250 + "remote only"
+        assistant.remember(self.db, "1", "user", msg)
+        self.assertEqual(assistant.history(self.db, "1")[-1], ("user", msg))

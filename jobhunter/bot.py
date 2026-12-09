@@ -108,18 +108,30 @@ TEXT_ARGS = {"ref", "company", "watch", "intel", "govt", "eligible", "dream", "u
 
 def _is_command(t: str) -> bool:
     """'top 5', 'skip ab12cd34', 'company Zoho' are commands; 'top 5 GenAI roles at product companies' is a question."""
-    word, _, rest = t.partition(" ")
+    word, *args = t.split(maxsplit=1) or [""]
+    rest = args[0] if args else ""
     w, rest = word.lower(), rest.strip()
     if w not in KNOWN:
         return False
     if not rest or re.fullmatch(r"[0-9a-f]{6,16}|\d{1,3}(?:\s+\d{1,3})?", rest):
+        return True
+    if w == "answer" and re.match(r"^\d+\s+\S", rest):
         return True
     return w in TEXT_ARGS and "?" not in rest and len(rest.split()) <= {"govt": 2, "eligible": 2, "ref": 8}.get(w, 4)
 
 
 def handle(text: str, db: DB | None = None, chat: str = "", progress=None, quoted=()) -> str | list[str]:
     from .chat_info import handle_turn
-    return handle_turn(text, db or DB(), chat, progress, quoted, _dispatch)
+    db = db or DB()
+    from .chat_info import questions
+    parts = questions(text)
+    if len(parts) == 1:
+        return handle_turn(parts[0], db, chat, progress, quoted, _dispatch)
+    replies = []
+    for part in parts:
+        out = handle_turn(part, db, chat, progress, quoted, _dispatch)
+        replies.extend(out if isinstance(out, list) else [out])
+    return replies
 
 
 def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
@@ -227,7 +239,8 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
         return "<b>❓ Questions</b> (answer with true facts only)\n" + "\n".join(lines) + "\n\nReply: /answer 1 Yes"
     if cmd == "answer":
         from .apply.questions import answer
-        n, _, val = arg.partition(" ")
+        n, *values = arg.split(maxsplit=1) or [""]
+        val = values[0] if values else ""
         if not n.isdigit() or not val.strip():
             return "Usage: /answer &lt;number&gt; &lt;your answer&gt;"
         try:
@@ -413,6 +426,12 @@ def _document(api: str, tok: str, chat: str, doc: dict) -> None:
 
 def _reply(api: str, chat: str, text: str, quoted=()) -> None:
     import threading
+    from .chat_info import questions
+    parts = questions(text)
+    if len(parts) > 1:
+        for part in parts:
+            _reply(api, chat, part, quoted)
+        return
     done = threading.Event()
 
     def typing():                            # Telegram shows "typing…" for ~5 s: repeat until the reply is ready
@@ -479,15 +498,9 @@ def _configure(api: str, chat: str) -> bool:
             log(f"getMe refused: {me.get('error_code')}")
             return False
         requests.post(f"{api}/deleteWebhook", timeout=20, json={"drop_pending_updates": False}).raise_for_status()
+        from .bot_views import COMMAND_MENU
         requests.post(f"{api}/setMyCommands", timeout=20, json={"commands": [
-            {"command": c, "description": d} for c, d in [
-                ("today", "jobs posted in the last 3 days"), ("top", "best open jobs"), ("search", "search open jobs: search python"),
-                ("company", "a company: every open role + news"),
-                ("intel", "a company's hiring pattern from our scans"), ("govt", "govt notices, eligible first"),
-                ("eligible", "govt posts you can apply to"), ("deadlines", "last dates in the next 14 days"),
-                ("brief", "morning brief now"), ("review", "forms waiting for approval"),
-                ("questions", "questions only you can answer"), ("stats", "applied, interviews, response rate"), ("health", "is everything working? fixes"), ("scan", "scan now"),
-                ("ping", "is the bot alive"), ("help", "all commands")]]}).raise_for_status()
+            {"command": c, "description": d} for c, d in COMMAND_MENU.items()]}).raise_for_status()
         log(f"bot @{me['result'].get('username')} running for chat {chat[-4:].rjust(4, '*')}")
         return True
     except (requests.RequestException, ValueError) as exc:
@@ -508,7 +521,8 @@ def run() -> None:
     offset = 0
     last_update = 0.0
     configured = False
-    pool = ThreadPoolExecutor(max_workers=3)   # a slow /company never blocks /help
+    pool = ThreadPoolExecutor(max_workers=1)   # process each chat turn after the preceding turn
+    reminders = ThreadPoolExecutor(max_workers=1)
     fails, down = 0, None                   # down: (wall time, monotonic) of the first failed poll
     ticked = 0.0
     while True:
@@ -520,7 +534,7 @@ def run() -> None:
             offset = 0
         if time.time() - ticked > 60:        # 🚨 urgent alerts: 2 h / 6 h reminders, unpin once applied or skipped
             ticked = time.time()
-            pool.submit(_tick, api, chat)
+            reminders.submit(_tick, api, chat)
         try:
             r = requests.get(f"{api}/getUpdates", timeout=60, params={"offset": offset, "timeout": 50,       # buttons too:
                              "allowed_updates": '["message","edited_message","callback_query"]'}).json()
@@ -573,8 +587,7 @@ def run() -> None:
                 continue                     # not you: ignore
             if msg.get("document"):
                 pool.submit(_document, api, tok, chat, msg["document"])
-                continue
-            text = msg.get("text") or ""
+            text = msg.get("text") or msg.get("caption") or ""
             if not text:
                 continue
             parent = msg.get("reply_to_message") or {}
