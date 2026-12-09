@@ -84,6 +84,16 @@ class Named(Base):
         self.assertIn(STACK, got)                                      # the last sentence, 3,000+ characters in
         self.assertEqual(answer.passages("short posting", "x"), "short posting")
 
+    def test_explicit_duration_answers_without_a_model(self):
+        job = seed(self.db, "Analytics Intern (6 Months Internship)", "Example Analytics",
+                   desc="Previous experience of 12 months preferred.")
+        q = f"How long is the internship {job['id'][:8]}?"
+        with mock.patch("jobhunter.llm.chat", side_effect=AssertionError("unneeded model call")):
+            out = handle(q, self.db, chat="42")
+        self.assertIn(f"6 months [{job['id'][:8]}]", " ".join(out))
+        self.assertIsNone(answer.stated_duration(dict(job, description="Contract duration: 9 months"), q))
+        self.assertIsNone(answer.stated_duration(job, "How long is the interview for this internship?"))
+
     def test_late_duration_in_unpunctuated_posting(self):
         posting = "Join our team " * 350 + "\nInternship duration: 6 months"
         got = answer.passages(posting, "How long is the internship?", budget=210)

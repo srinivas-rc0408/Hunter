@@ -97,6 +97,24 @@ def mentioned(db: DB, t: str, most: int = 3) -> list[dict]:
     return [db.get(c[5]) for c in picks[:most]]
 
 
+def stated_duration(job: dict, question: str) -> str | None:
+    """Answer simple duration questions from explicit internship or contract labels."""
+    if topics(question) != ["duration"] or ANALYSIS.search(question):
+        return None
+    if not re.fullmatch(r"(?:how long is |what(?:'s| is) the duration of ).+", question, re.I):
+        return None
+    if re.search(r"\b(?:and|or|notice|probation|interview|application|training|trial|process|commute|break|shift|leave|onboarding|deadline|wait|benefits?)\b|[?].+|[,;]", question, re.I):
+        return None
+    period = r"(\d+(?:\s*[-–]\s*\d+)?[ -]+(?:days?|weeks?|months?|years?))"
+    text = (job["title"] + "\n" + (job.get("description") or "")).replace("*", "")
+    matches = re.findall(r"\b" + period + r"[ -]+(?:internship|contract)\b", text, re.I)
+    matches += re.findall(r"\b(?:internship|contract) duration[ \t]*[:–-][ \t]*" + period + r"\b", text, re.I)
+    values = {v.lower().strip() for v in matches}
+    if len(values) == 1:
+        return f"The posting lists a duration of {values.pop()} [{job['id'][:8]}]."
+    return None
+
+
 def passages(text: str, question: str, budget: int = 2500) -> str:
     """The posting whole when it fits; else its opening plus the sentences that answer the question, in order."""
     text = (text or "").strip()

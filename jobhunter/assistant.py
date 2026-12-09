@@ -504,6 +504,10 @@ def reply(text: str, chat: str = "", db: DB | None = None, progress=None) -> str
     asks = (not hit or hit[0] in GENERAL) and bool(QUESTION.search(t) or answer.topics(t) or re.match(r"(?:open|read|check|tell me)\b", t, re.I))
     jobs, steps = answer.prefetch(db, ctx, t, t_job_details, lambda j: j["url"] if str(j.get("url")).startswith("http") else None) \
         if asks else ([], [])                             # the job a question names: its posting (and page) before the model
+    if len(jobs) == 1 and (duration := answer.stated_duration(jobs[0], t)):
+        remember(db, chat, "user", t)
+        remember(db, chat, "assistant", duration)
+        return _join([_e(duration), _card(jobs[0], db)])
     if hit and not (jobs and hit[0] in GENERAL):
         return _finish(db, ctx, t, *hit)
     if not jobs and (d := answer.closing_days(t)):
