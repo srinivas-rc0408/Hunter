@@ -16,6 +16,8 @@ HELP = """<b>🎯 JobHunter</b> · <b>just type what you want</b>: <i>find ML in
 <i>what does the Birlasoft job need that I don't have?</i>, <i>mark ab12cd34 as interview</i> (a change waits for your ✅ Confirm tap)
 Commands work too, with or without the slash: <i>top 5</i>, <i>govt karnataka</i>, or just a company name
 
+Try <i>list my projects</i>, <i>explain the JobHunter project</i>, or reply to a job card with <i>which of my projects fits this role?</i>
+
 <b>Jobs</b>
 /today · posted in the last 3 days · <code>today 2</code> next page
 /top · best open jobs · <code>top 5</code>

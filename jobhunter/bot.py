@@ -117,10 +117,14 @@ def _is_command(t: str) -> bool:
     return w in TEXT_ARGS and "?" not in rest and len(rest.split()) <= {"govt": 2, "eligible": 2, "ref": 8}.get(w, 4)
 
 
-def handle(text: str, db: DB | None = None, chat: str = "", progress=None) -> str | list[str]:
+def handle(text: str, db: DB | None = None, chat: str = "", progress=None, quoted=()) -> str | list[str]:
+    from .chat_info import handle_turn
+    return handle_turn(text, db or DB(), chat, progress, quoted, _dispatch)
+
+
+def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
     """Pure command handler (unit-tested): text in, HTML reply out (a list = several whole messages).
     Anything that isn't a command goes to the chat assistant (jobhunter/assistant.py)."""
-    db = db or DB()
     t = (text or "").strip()
     if t.isdigit() and _PICK.get("items") and time.time() - _PICK.get("at", 0) < 900:
         items = _PICK["items"]
@@ -407,7 +411,7 @@ def _document(api: str, tok: str, chat: str, doc: dict) -> None:
     log(f"resume upload {name}: {'saved' if ok else msg}")
 
 
-def _reply(api: str, chat: str, text: str) -> None:
+def _reply(api: str, chat: str, text: str, quoted=()) -> None:
     import threading
     done = threading.Event()
 
@@ -421,7 +425,7 @@ def _reply(api: str, chat: str, text: str) -> None:
     threading.Thread(target=typing, daemon=True).start()   # "typing…" the moment any message arrives
     t0 = time.time()
     try:
-        reply = handle(text, chat=chat, progress=lambda s: send(api, chat, s))
+        reply = handle(text, chat=chat, progress=lambda s: send(api, chat, s), quoted=quoted)
     except Exception as exc:                 # never let one bad command kill the bot
         log(f"handler error on {text[:40]!r}: {exc!r}")
         reply = f"⚠️ error: {_e(type(exc).__name__)}: {_e(str(exc)[:200])}"
@@ -573,4 +577,9 @@ def run() -> None:
             text = msg.get("text") or ""
             if not text:
                 continue
-            pool.submit(_reply, api, chat, text)
+            parent = msg.get("reply_to_message") or {}
+            if str((parent.get("from") or {}).get("id")) == bot_id:
+                from .chat_info import card_ids
+                pool.submit(_reply, api, chat, text, card_ids(parent.get("text") or parent.get("caption")))
+            else:
+                pool.submit(_reply, api, chat, text)
