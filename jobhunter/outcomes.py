@@ -51,8 +51,8 @@ def buttons_for(text: str, db: DB | None = None) -> dict | None:
     A change waiting for you ("I'll mark … Tap ✅ Confirm") gets Confirm / Cancel, tied to that change."""
     if "Tap ✅ Confirm" in (text or ""):
         row = (db or DB()).c.execute("SELECT at FROM chat_pending ORDER BY at DESC LIMIT 1").fetchone()
-        return {"inline_keyboard": [[{"text": "✅ Confirm", "callback_data": f"c:yes:{int(row[0])}"},
-                                     {"text": "✗ Cancel", "callback_data": f"c:no:{int(row[0])}"}]]} if row else None
+        return {"inline_keyboard": [[{"text": "✅ Confirm", "callback_data": f"c:yes:{row[0]}"},
+                                     {"text": "✗ Cancel", "callback_data": f"c:no:{row[0]}"}]]} if row else None
     ids = set(CARD_ID.findall(text or ""))
     if len(ids) != 1:
         return None
@@ -104,38 +104,17 @@ def _confirm(api: str, chat: str, db: DB, cq: dict, post) -> None:
     """Confirm / Cancel under "I'll …": runs (or drops) exactly that change, never a newer one."""
     from . import assistant
     from .bot import send
-    m = re.fullmatch(r"c:(yes|no):(\d+)", cq.get("data") or "")
+    m = re.fullmatch(r"c:(yes|no):(\d+(?:\.\d+)?)", cq.get("data") or "")
     row = db.c.execute("SELECT at FROM chat_pending WHERE chat=?", (str(chat),)).fetchone()
     msg = cq.get("message") or {}
     post("editMessageReplyMarkup", chat_id=chat, message_id=msg.get("message_id"), reply_markup={"inline_keyboard": []})
-    if not m or not row or int(row[0]) != int(m[2]):
+    if not m or not row or str(row[0]) != m[2]:
         post("answerCallbackQuery", callback_query_id=cq.get("id"), text="That change is no longer waiting: ask again.")
         return
     out = assistant.reply("yes" if m[1] == "yes" else "no", str(chat), db)
     post("answerCallbackQuery", callback_query_id=cq.get("id"), text="Done" if m[1] == "yes" else "Cancelled")
     for x in [out] if isinstance(out, str) else out:
         send(api, chat, x)
-
-
-# ── 6 PM: "Applied today: 2/5" ─────────────────────────────────────────────
-def evening_nudge(db: DB, now: dt.datetime | None = None, goal: int = 5, hour: int = 18) -> list[str]:
-    """Once a day from 18:00 IST, if fewer than `goal` jobs were marked applied today: the count, then the
-    3 best open jobs as cards (each its own message, so each gets its buttons). [] otherwise."""
-    from .notify import job_card
-    from .util import IST
-    now = now or dt.datetime.now(IST)
-    today = str(now.date())
-    if now.hour < hour or db.state("nudge_day") == today:
-        return []
-    db.set_state("nudge_day", today)
-    n = db.c.execute("SELECT COUNT(DISTINCT job_id) FROM events WHERE kind='applied' AND at >= ?", (today,)).fetchone()[0]
-    if n >= goal:
-        return []
-    top = [j for j in db.query(status=["new", "alerted", "queued"], kind="private", min_score=40, limit=30)
-           if not j.get("deadline") or j["deadline"] >= today]
-    top.sort(key=lambda j: (j["status"] != "queued", not j["dream"], -j["score"]))
-    return [f"📊 <b>Applied today: {n}/{goal}</b>" + (": here are your best 3 open jobs." if top else "")] + \
-        [job_card(j, db) for j in top[:3]]
 
 
 # ── no reply: ghosted? ─────────────────────────────────────────────────────

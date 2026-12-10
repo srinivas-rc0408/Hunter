@@ -7,7 +7,7 @@ import re
 import textwrap
 from pathlib import Path
 
-from . import answer, config, llm
+from . import answer, config, llm, morning
 from .notify import apply_link, mode_text
 from .prep import _uses
 from .tailor import _live, keywords
@@ -164,6 +164,9 @@ def _role_choices(db, ids):
 
 def respond(q, db, state, quoted=()):
     """Return a sourced answer, or None to continue through the existing bot and model tools."""
+    if morning.requested(q):
+        state.clear()
+        return morning.as_telegram_pages(morning.build(db=db, heartbeat=False))
     if not q or q.startswith("/") or MUTATION.search(q) or re.match(r"^(?:find|search for|list) .*\b(?:jobs|roles|openings)\b", q, re.I):
         return None
     projects = _projects()
@@ -317,6 +320,10 @@ def handle_turn(text, db, chat, progress, quoted, dispatch):
     prior = state.copy()
     direct = not (q.startswith("/") or bot._is_command(q) or assistant.YES.match(q) or assistant.NO.match(q)
                   or assistant.MORE.match(q) or re.match(r"^https?://", q, re.I))
+    if chat and not direct and not (assistant.YES.match(q) or assistant.NO.match(q)):
+        assistant.ensure(db)
+        db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
+        db.c.commit()
     out = respond(q, db, state, quoted) if direct else None
     if out is None:
         # A role reference belongs to the assistant even when phrased as “tell me about …”.

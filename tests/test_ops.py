@@ -51,49 +51,40 @@ class Morning(unittest.TestCase):
         self.assertIn('<a href="https://x.example/j">Apply on company site</a>', msg)   # every job: one tap to apply
         self.assertIn('<a href="https://iisc/x">Apply / official page</a>', msg)
 
-    def test_offline_send_retries_and_keeps_window(self):
-        """Laptop just woke, Wi-Fi not up: exit 1 so systemd retries, and last_brief stays put."""
+    def test_legacy_cli_and_failed_email_do_not_push_a_telegram_digest(self):
         from unittest import mock
-        from jobhunter import morning
-        db = DB(HOME / "data" / "offline.db")
-        j = seed(db, "Data Scientist", "Offline Co")
-        morning.save_state(last_brief="2000-01-01T00:00:00")
-        with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}), \
-                mock.patch("jobhunter.morning.telegram", return_value=False), \
-                mock.patch("jobhunter.morning.build", return_value=morning.build(db=db, heartbeat=False)):
-            with self.assertRaises(SystemExit) as e:
-                morning.run(send=True, heartbeat=False)
-        self.assertEqual(e.exception.code, 1)
-        self.assertEqual(morning.load_state()["last_brief"], "2000-01-01T00:00:00")
-        morning.save_state(last_brief="2999-01-01T00:00:00")        # nothing new since: best open jobs as cards
-        msg = morning.as_telegram(morning.build(db=db, heartbeat=False))
-        self.assertIn("New since last brief: 0", msg)
-        self.assertIn(f"/check_{j.id[:8]}", msg)
-        self.assertIn('<a href="https://x.example/j">Apply on company site</a>', msg)
+        from jobhunter import cli, morning, notify, pipeline
+        db = DB()
+        before = morning.load_state()
+        with mock.patch.object(notify, "telegram") as send, mock.patch.object(notify, "email", return_value=False), \
+                mock.patch("sys.argv", ["hunt", "morning", "--offline", "--send"]):
+            cli.main()
+            with self.assertRaisesRegex(SystemExit, "email"):
+                pipeline.digest(send=True)
+            send.assert_not_called()
+        self.assertIsNone(morning.last_sent(db))
+        self.assertEqual(morning.load_state(), before)
 
-    def test_cloud_brief_flag_stops_the_laptop_sending_twice(self):
-        """Cloud radar sends at 07:25 and records brief_sent in jobs.db; `hunt sync` merges it; the laptop skips."""
+    def test_only_successful_hi_delivery_advances_the_brief(self):
         from unittest import mock
-        from jobhunter import morning
-        cloud, laptop = DB(HOME / "data" / "cloud_b.db"), DB(HOME / "data" / "laptop_b.db")
-        j = seed(cloud, "ML Engineer", "Cloud Co")
-        sent = []
-        env = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1", "GITHUB_ACTIONS": "true"}
-        with mock.patch.dict(os.environ, env), mock.patch("jobhunter.morning.telegram", side_effect=lambda m: sent.append(m) or True):
-            morning.run(send=True, heartbeat=False, db=cloud)
-        self.assertTrue(sent and f"/check_{j.id[:8]}" in "".join(sent))          # cloud: full cards, apply links
-        self.assertIn("Apply on company site", "".join(sent))
-        self.assertEqual(cloud.c.execute("SELECT detail FROM events WHERE kind='brief_sent'").fetchone()[0], "cloud")
-        laptop.merge_from(HOME / "data" / "cloud_b.db")                             # what `hunt sync` does
-        sent.clear()
-        env.pop("GITHUB_ACTIONS")
-        with mock.patch.dict(os.environ, env), mock.patch("jobhunter.morning.telegram", side_effect=lambda m: sent.append(m) or True):
-            morning.run(send=True, heartbeat=False, db=laptop)
-        self.assertEqual(sent, [])                                                  # laptop: already sent today
-        fresh = DB(HOME / "data" / "laptop_c.db")                                   # cloud didn't run: laptop sends
-        with mock.patch.dict(os.environ, env), mock.patch("jobhunter.morning.telegram", side_effect=lambda m: sent.append(m) or True):
-            morning.run(send=True, heartbeat=False, db=fresh)
-        self.assertTrue(sent)
+        from jobhunter import morning, bot
+        db = DB(HOME / "data" / "delivered.db")
+        with mock.patch.object(bot, "DB", return_value=db), mock.patch.object(bot.requests, "post"), \
+                mock.patch.object(morning, "as_telegram_pages", return_value=["one", "two"]), \
+                mock.patch.object(bot, "send", side_effect=[True, False, True, True]) as send:
+            bot._reply("api", "1", "Hi")
+            self.assertIsNone(morning.last_sent(db))
+            bot._reply("api", "1", "  HI  ")
+            self.assertIsNotNone(morning.last_sent(db))
+            self.assertEqual([c.args[2] for c in send.call_args_list], ["one", "two", "one", "two"])
+
+    def test_idle_tick_does_not_send_a_daily_update(self):
+        from unittest import mock
+        from jobhunter import bot
+        with mock.patch("jobhunter.urgent.tick", return_value=0), mock.patch("jobhunter.outcomes.ghost_prompts", return_value=[]), \
+                mock.patch.object(bot, "send") as send:
+            bot._tick("api", "1")
+            send.assert_not_called()
 
     def test_alert_and_top_have_apply_links(self):
         from jobhunter.bot import handle

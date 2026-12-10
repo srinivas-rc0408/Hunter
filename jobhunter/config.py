@@ -20,6 +20,13 @@ def path(*parts: str) -> Path:
     return home().joinpath(*parts)
 
 
+def service_role() -> str:
+    try:
+        return path("data", "service-role").read_text().strip()
+    except FileNotFoundError:
+        return "desktop"
+
+
 def data_dir() -> Path:
     d = path("data")
     d.mkdir(parents=True, exist_ok=True)

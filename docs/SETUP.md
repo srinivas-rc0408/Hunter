@@ -16,13 +16,13 @@ Every command is for **your Arch laptop, in fish**, from `~/jobhunter` unless it
 |---|---|---|
 | Cloud radar: LinkedIn, Indeed, Google, company boards, Birla pages, 20 govt sites (Naukri via its alert emails in `hunt sync`) | GitHub Actions (free, laptop can be off) | every 30 min, full scan every 3 h |
 | Telegram alerts for strong matches + govt notices | your phone | the moment the radar finds them |
-| **Morning brief** (best new jobs, approvals waiting, govt deadlines, GATE countdown, cloud health) | cloud radar → Telegram (laptop fallback) | 07:25 daily from GitHub; the laptop sends at 08:00 only if the cloud one didn't |
-| **Telegram bot: just type what you want** (plain sentences, or `/top`, `/govt`, `/review`, `/skip_…`, `/stats`) | laptop | always on |
+| **Daily brief** (best new jobs, approvals waiting, govt deadlines, GATE countdown) | bot host → Telegram | Send `hi` as a standalone message |
+| **Telegram bot: just type what you want** (plain sentences, or `/top`, `/govt`, `/review`, `/skip_…`, `/stats`) | laptop or dedicated chat server | while that host is online |
 | **Review Center** (http://localhost:8765): every field the bot filled + Approve & Submit | laptop | always on |
 | Laptop scan (backup to the cloud) + cloud sync | laptop | scan every 2 h, sync every 30 min |
 | Encrypted backup of everything not in git | laptop → `~/jobhunter-backups` | Sundays 21:00 |
 | Tidy: screenshots older than 7 days (sent applications kept), VACUUM jobs.db | laptop (`hunt health --weekly`) | Sundays 21:00 |
-| Daily email digest (optional) | GitHub → Gmail | 20:15 |
+| Email digest (optional) | Laptop → Gmail | On demand with `hunt digest` |
 
 Cost: ₹0. Everything uses free tiers.
 
@@ -210,7 +210,7 @@ the Approve button can open a browser window):
 ```fish
 ./scripts/install-services.sh
 ```
-✅ Check: the timer list shows `jobhunter-sync`, `-scan`, `-morning`, `-backup`; `hunt doctor` shows
+✅ Check: the timer list shows `jobhunter-sync`, `-scan`, `-backup`; `hunt doctor` shows
 every `jobhunter-*` unit `active`. Open **http://localhost:8765**, bookmark it, and pin the tab.
 
 Make niri hand its display to user services at every login. Add this line to `~/.config/niri/config.kdl`:
@@ -223,6 +223,43 @@ Telegram bot: send `/stats` to Shotgun650.
 ✅ Check: it replies with numbers. Type `/` to see the command menu.
 
 ---
+
+### Telegram while the PC is off
+
+The radar sends job alerts from GitHub. An always-on Linux machine receives
+Telegram messages and calls NVIDIA for interactive replies. Use a dedicated
+user with persistent storage, systemd user services, Python 3.12+, Git and
+OpenSSL. The server needs outbound HTTPS and can operate without an inbound
+web port.
+
+1. Clone this repository on the server. Create a mode-600 `.env` with the
+   existing `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `STATE_KEY`, and
+   `NVIDIA_API_KEYS`. Set `LLM_PROVIDER=nvidia` or `auto`. Transfer these over
+   SSH or enter them in a private server terminal. Enable user services after
+   logout and reboot with `loginctl enable-linger "$USER"` on the server.
+2. For continuity, copy a consistent SQLite snapshot of the laptop's
+   `data/jobs.db` into the fresh server checkout before starting the bot.
+   Use SQLite's backup facility for a live database. Transfer private profile
+   overrides or the résumé PDF over SSH if you want them available there.
+   Each installation imports new radar jobs. Chat history and changes made
+   on one installation live in its own database.
+3. On the server, run `./scripts/install-services.sh --prepare-chat-host`.
+   This installs the pinned dependencies, verifies Telegram and a live model
+   reply, and imports radar state while the laptop continues to handle chat.
+   Once these checks pass, on the laptop run `./scripts/install-services.sh --desktop-remote`.
+   This stops its Telegram receiver. On the server, run
+   `./scripts/install-services.sh --chat-host`. This enables the bot, half-hourly sync and weekly encrypted backups. Re-running the installer
+   uses the saved role. For a separate connection check use
+   `.venv/bin/hunt bot --check`.
+4. With the laptop disconnected, send `/ping` from your phone. The reply
+   should say **chat server**. Send a normal question, then a follow-up.
+   Send `hi` on its own for your brief. Browser-assisted submissions still
+   use the desktop Review Center. On your phone, `/check_<id>` opens the
+   job's application links.
+5. To switch back, disable and stop the receiver on the server with
+   `systemctl --user disable --now jobhunter-bot.service`, then run
+   `./scripts/install-services.sh --desktop` on the laptop. Keep the
+   server's database for its chat history and tracker updates.
 
 ## Part F: First live run (15 min)
 
@@ -330,7 +367,7 @@ questions are open. Never asked: captchas, OTPs, essays, and voluntary diversity
 
 ## Daily routine (25–35 min)
 
-**07:25 Telegram morning brief.** Read it on your phone. `/skip_<id>` anything you don't want.
+**Telegram daily brief.** Send `hi` on its own to see the latest saved jobs. Send a normal question to chat. `/skip_<id>` anything you don't want.
 
 **Morning at the laptop:**
 ```fish
@@ -422,7 +459,7 @@ hunt doctor
 
 ## Command cheat sheet
 ```
-hunt morning [--send]            today's brief          hunt apply --top 5           apply: you check each form, press Submit
+hunt morning                     today's brief          hunt apply --top 5           apply: you check each form, press Submit
 hunt company <name>              search a company       hunt apply <id>              one job
 hunt browser [url]               bot browser + 🎯 button
 hunt dream add "Zoho"            new dream company      hunt apply --dry-run         preview to the Review Center, never sends
@@ -435,7 +472,7 @@ hunt review                      Review Center          hunt sync               
 hunt doctor [--test-alert]       health check           hunt llm --test              check the AI keys/models
 hunt backup / restore <file>     encrypted backups      hunt secrets --push          update GitHub secrets
 Telegram (words work without the slash):
-  /brief /top /review /govt /stats /scan /ping /help
+  hi     /top /review /govt /stats /scan /ping /help
   /form_<id>  every field filled     /fix_<id> 3 new value  correct field 3 (remembered)
   /approve_<id>  send as shown       /check_<id>  apply from your phone (link + your details) · /laptop_<id>  open on the laptop
   /show_<id> /skip_<id> /queue_<id> /applied_<id> /interview_<id> /rejected_<id> /offer_<id>

@@ -273,9 +273,6 @@ def digest(send: bool = True) -> str:
     stats = {"new today": len(jobs) + len(gov), "applied total": db.count("status='applied'"),
              "waiting for you": db.count("status='needs_you'"), "interviews": db.count("status='interview'")}
     body = notify.digest_html(jobs, gov, stats)
-    if send:
-        if not notify.email(f"JobHunter: {stats['new today']} new · {stats['waiting for you']} waiting", body):
-            head = "<b>Daily digest</b>\n" + " · ".join(f"{k} {v}" for k, v in stats.items())
-            for msg in notify.pages(head, [notify.format_job(j, db) for j in (jobs + gov)[:8]]):
-                notify.telegram(msg)
+    if send and not notify.email(f"JobHunter: {stats['new today']} new · {stats['waiting for you']} waiting", body):
+        raise SystemExit("Digest email was not sent. Check SMTP settings or use --print.")
     return body

@@ -14,11 +14,9 @@ on:
   schedule:
     - cron: "7,37 * * * *"        # light scan every 30 min
     - cron: "52 */3 * * *"        # full scan every 3 hours
-    - cron: "45 14 * * *"         # daily digest 20:15 IST
-    - cron: "55 1 * * *"          # morning brief 07:25 IST (the laptop sends at 08:00 only if this didn't)
   workflow_dispatch:
     inputs:
-      mode: {description: "light | full | digest | brief", default: "full"}
+      mode: {description: "Scan depth", type: choice, options: [light, full], default: full}
 
 permissions:
   contents: write
@@ -35,13 +33,11 @@ jobs:
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      SMTP_USER: ${{ secrets.SMTP_USER }}
-      SMTP_PASS: ${{ secrets.SMTP_PASS }}
-      DIGEST_TO: ${{ secrets.DIGEST_TO }}
       STATE_KEY: ${{ secrets.STATE_KEY }}
       PRIVATE_YAML_B64: ${{ secrets.PRIVATE_YAML_B64 }}
       LLM_PROVIDER: none
       TZ: Asia/Kolkata
+      SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '52 */3 * * *' && 'full' || 'light') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,22 +57,8 @@ jobs:
       - name: Install
         run: pip install -r requirements-radar.txt
 
-      - name: Pick mode
-        id: mode
-        run: |
-          M="${{ github.event.inputs.mode }}"
-          if [ -z "$M" ]; then
-            case "${{ github.event.schedule }}" in
-              "45 14 * * *") M=digest ;;
-              "55 1 * * *") M=brief ;;
-              "52 */3 * * *") M=full ;;
-              *) M=light ;;
-            esac
-          fi
-          echo "mode=$M" >> "$GITHUB_OUTPUT"; echo "mode: $M"
-
       - name: Chromium for JavaScript career sites (full scans; e.g. Aditya Birla)
-        if: steps.mode.outputs.mode == 'full'
+        if: env.SCAN_MODE == 'full'
         run: python -m playwright install --with-deps chromium
 
       - name: Private config (masked)
@@ -100,41 +82,36 @@ jobs:
 
       - name: Restore state (encrypted)
         run: |
-          if git fetch -q origin radar-state 2>/dev/null && git show origin/radar-state:jobs.db.enc > /tmp/state.enc 2>/dev/null; then
+          if git ls-remote --exit-code origin refs/heads/radar-state > /dev/null; then
+            git fetch -q origin +refs/heads/radar-state:refs/remotes/origin/radar-state
+            git show origin/radar-state:jobs.db.enc > /tmp/state.enc
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:STATE_KEY -in /tmp/state.enc -out data/jobs.db
             echo "state restored"
-          else
+          elif [ "$?" -eq 2 ]; then
             echo "first run: no state yet"
+          else
+            echo "::error::Could not verify saved radar state"; exit 1
           fi
 
       - name: Scan
-        if: steps.mode.outputs.mode != 'digest' && steps.mode.outputs.mode != 'brief'
+        id: scan
         run: |
-          if [ "${{ steps.mode.outputs.mode }}" = "light" ]; then
+          if [ "$SCAN_MODE" = "light" ]; then
             python -m jobhunter.cli scan --light
           else
             python -m jobhunter.cli scan
           fi
 
-      - name: Digest
-        if: steps.mode.outputs.mode == 'digest'
-        run: python -m jobhunter.cli digest
-
-      - name: Morning brief
-        # same job cards and apply links as the laptop; records brief_sent in jobs.db so the laptop skips
-        if: steps.mode.outputs.mode == 'brief'
-        run: python -m jobhunter.cli morning --send
-
       - name: Keep-alive
         # Public repos: GitHub disables scheduled workflows after 60 days without repository
-        # activity. Re-enabling daily (plus the state pushes below) keeps the radar running.
-        if: steps.mode.outputs.mode == 'digest'
+        # activity. Re-enabling on full scans (plus the state pushes below) keeps the radar running.
+        if: github.event.schedule == '52 */3 * * *'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/radar.yml/enable" || true
 
       - name: Save state (encrypted)
-        if: always()
+        if: ${{ !cancelled() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
         run: |
           [ -f data/jobs.db ] || exit 0
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:STATE_KEY -in data/jobs.db -out /tmp/jobs.db.enc

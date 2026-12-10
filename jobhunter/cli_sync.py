@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from . import config
@@ -19,23 +20,27 @@ def cmd_sync(a):
     key = env("STATE_KEY")
     quiet = getattr(a, "quiet", False)
     if not key:
-        if not quiet:
-            _console().print("[yellow]STATE_KEY missing in .env (run `hunt secrets`)[/]")
-        return
-    enc, tmp = config.data_dir() / "cloud.db.enc", config.data_dir() / "cloud.db"
-    try:
-        subprocess.run(["git", "-C", str(home), "fetch", "-q", "origin", "radar-state"], check=True, timeout=60)
-        enc.write_bytes(subprocess.run(["git", "-C", str(home), "show", "origin/radar-state:jobs.db.enc"], check=True,
-                                       capture_output=True, timeout=60).stdout)
-        subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass", "env:STATE_KEY",
-                        "-in", str(enc), "-out", str(tmp)], check=True, timeout=60, capture_output=True,
-                       env={**__import__("os").environ, "STATE_KEY": key})
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        if not quiet:
-            _console().print(f"[yellow]no cloud state yet or wrong STATE_KEY ({exc})[/]")
-        return
-    added, updated = DB().merge_from(tmp)
-    tmp.unlink(missing_ok=True)
+        if quiet:
+            return
+        sys.exit("STATE_KEY missing in .env (run `hunt secrets`)")
+    # Independent syncs must never decrypt into the same file. Discard partial
+    # plaintext on openssl failure as well as after a successful merge.
+    with tempfile.TemporaryDirectory(dir=config.data_dir()) as work:
+        enc, tmp = Path(work) / "cloud.db.enc", Path(work) / "cloud.db"
+        try:
+            subprocess.run(["git", "-C", str(home), "fetch", "-q", "origin",
+                            "+refs/heads/radar-state:refs/remotes/origin/radar-state"], check=True, timeout=60)
+            with enc.open("wb") as dest:
+                subprocess.run(["git", "-C", str(home), "show", "origin/radar-state:jobs.db.enc"], check=True,
+                               stdout=dest, timeout=60)
+            subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass", "env:STATE_KEY",
+                            "-in", str(enc), "-out", str(tmp)], check=True, timeout=60, capture_output=True,
+                           env={**__import__("os").environ, "STATE_KEY": key})
+        except (subprocess.SubprocessError, OSError) as exc:
+            if quiet:
+                return
+            sys.exit(f"Cloud sync failed ({type(exc).__name__}). Check origin/radar-state and STATE_KEY.")
+        added, updated = DB().merge_from(tmp)
     _console().print(f"synced from cloud radar: +{added} jobs, {updated} status updates")
     _mail_and_sheet(quiet=True)
 

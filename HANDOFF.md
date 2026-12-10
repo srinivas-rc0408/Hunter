@@ -1,11 +1,12 @@
 # Start here (next session)
 
-**Version:** v2.7.2 (docs commit 700d7bf after it). 401 tests: `cd tests && ../.venv/bin/python -m unittest discover` (~4 min).
+**Version:** v2.7.2 (docs commit 700d7bf after it). 419 tests: `cd tests && ../.venv/bin/python -m unittest discover` (~4 min).
 
 **What runs where**
-- Laptop (systemd user units): `jobhunter-bot` (Telegram, 6 PM nudge), `jobhunter-review` (Review Center),
-  timers `scan` (every 2 h), `sync` (30 min), `health` (30 min), `morning` (08:00), `backup` + `weekly` (Sun 21:00).
-- Cloud: GitHub Actions `radar` (light every 30 min, full every 3 h, digest 20:15, brief 07:25 IST), encrypted state on `radar-state`.
+- Laptop (systemd user units): `jobhunter-bot` (Telegram, daily brief on a standalone `hi`), `jobhunter-review` (Review Center),
+  timers `scan` (every 2 h), `sync` (30 min), `health` (30 min), `backup` + `weekly` (Sun 21:00).
+- Optional always-on chat server: see “Telegram while the PC is off” in `docs/SETUP.md`. `hunt bot --check` tests Telegram and NVIDIA without polling.
+- Cloud: GitHub Actions `radar` (light every 30 min, full every 3 h), encrypted state on `radar-state`.
 - Restart after code changes: `systemctl --user restart jobhunter-bot jobhunter-review`.
 
 **Check health**

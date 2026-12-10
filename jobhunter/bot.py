@@ -2,21 +2,9 @@
 
 Only answers YOUR chat (TELEGRAM_CHAT_ID); everyone else is ignored.
 Commands (also tappable from alerts as /show_<id>, /skip_<id>):
-  /brief            the morning brief now
-  /top [n]          best open jobs (default 10)
-  /govt             govt notices with deadlines
-  /review           forms waiting for your approval
-  /stats            pipeline numbers
-  /show <id>        one job: why it matched, link, eligibility
-  /skip <id>        hide it          /queue <id>   put it at the front of the apply queue
-  /applied <id>     /interview <id>  /rejected <id>  /ghosted <id>  /offer <id>   update status (or tap a card's buttons)
-  /scan             start a scan on the laptop now
-  /company <name>   that company's open listings (Karnataka first) with links
-  /watch <name>     include that company in every scan
-  /questions        what forms asked that isn't in your files
-  /answer <n> <text>  answer question n (saved as your fact; waiting jobs re-queue)
+  hi                the daily brief now
   /help
-Nothing here submits an application: applying stays in `hunt apply` / the Review Center.
+Reviewed submissions require an explicit approval.
 """
 from __future__ import annotations
 
@@ -29,7 +17,8 @@ import time
 
 import requests
 
-from . import config
+from . import config, morning
+from .util import iso
 from .config import env
 from .notify import job_card
 from .db import DB
@@ -204,6 +193,8 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
         j = db.get(jid) if jid else None
         if not j:
             return f"Usage: /{cmd}_&lt;id&gt;"
+        if config.service_role() == "chat-host":
+            return f"Open /check_{j['id'][:8]} to apply from your phone. The desktop browser runs on your PC."
         import os
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             return ("The bot service can't see the laptop screen, so it can't open the browser. On the laptop run "
@@ -228,7 +219,8 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
         days = int(arg) if arg.strip().isdigit() else 7
         return summary_text(db, min(days, 90))
     if cmd == "ping":
-        return f"🟢 alive · {time.strftime('%d %b %H:%M')} · {db.count('1=1')} jobs tracked"
+        host = "chat server" if config.service_role() == "chat-host" else "laptop"
+        return f"🟢 alive · {host} · {time.strftime('%d %b %H:%M')} · {db.count('1=1')} jobs tracked"
     if cmd == "questions":
         from .apply.questions import pending
         rows = pending()
@@ -257,8 +249,7 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
             return f"Usage: <code>/{cmd} Zoho</code>"
         return _company_cmd(arg, db, watch=cmd == "watch")
     if cmd == "brief":
-        from .morning import as_telegram_pages, build
-        return as_telegram_pages(build(db=db, heartbeat=False))
+        return "Send <b>hi</b> on its own for your daily update."
     if cmd == "top":
         nums = [int(x) for x in arg.split() if x.isdigit()]
         n, page = (nums + [1])[:2] if nums else (10, 1)       # /top · /top 5 · /top 10 2 (page 2)
@@ -359,7 +350,7 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
     if cmd == "scan":
         subprocess.Popen([sys.executable, "-m", "jobhunter.cli", "scan"], cwd=str(config.home()),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        return "Scan started on the laptop. New matches will arrive as alerts."
+        return "Scan started. New matches will arrive as alerts."
     return f"Unknown command /{_e(cmd)}. Send /help"
 
 
@@ -443,8 +434,10 @@ def _reply(api: str, chat: str, text: str, quoted=()) -> None:
             done.wait(4)
     threading.Thread(target=typing, daemon=True).start()   # "typing…" the moment any message arrives
     t0 = time.time()
+    brief_at = iso() if morning.requested(text) else None
     try:
-        reply = handle(text, chat=chat, progress=lambda s: send(api, chat, s), quoted=quoted)
+        db = DB()
+        reply = handle(text, db=db, chat=chat, progress=lambda s: send(api, chat, s), quoted=quoted)
     except Exception as exc:                 # never let one bad command kill the bot
         log(f"handler error on {text[:40]!r}: {exc!r}")
         reply = f"⚠️ error: {_e(type(exc).__name__)}: {_e(str(exc)[:200])}"
@@ -469,7 +462,10 @@ def _reply(api: str, chat: str, text: str, quoted=()) -> None:
         _send_resume(api, chat)
         return
     parts = reply if isinstance(reply, list) else [reply]       # long replies come as whole pages
-    ok = all([send(api, chat, p) for p in parts])
+    ok = all(send(api, chat, p) for p in parts)
+    if ok and brief_at and isinstance(reply, list):
+        db.c.execute("INSERT INTO events VALUES ('', ?, 'brief_sent', 'telegram-hi')", (brief_at,))
+        db.c.commit()
     log(f"{text[:40]!r} → {'sent' if ok else 'NOT SENT'} ({len(parts)} msg) in {time.time() - t0:.1f}s")
 
 
@@ -483,8 +479,6 @@ def _tick(api: str = "", chat: str = "") -> None:
             db.set_state("ghost_check", str(dt.date.today()))
             for text, kb in outcomes.ghost_prompts(db):
                 send(api, chat, text, kb)
-        for text in outcomes.evening_nudge(db) if api else []:          # 18:00 IST, under 5 applied today
-            send(api, chat, text)
     except Exception as exc:                 # a reminder problem never stops the bot
         log(f"urgent tick failed: {type(exc).__name__}: {exc}")
 
@@ -510,6 +504,8 @@ def _configure(api: str, chat: str) -> bool:
 
 def run() -> None:
     from concurrent.futures import ThreadPoolExecutor
+    if config.service_role() == "desktop-remote":
+        sys.exit("Telegram is already assigned to the chat host.")
     tok, chat = env("TELEGRAM_BOT_TOKEN"), str(env("TELEGRAM_CHAT_ID") or "")
     if not tok or not chat:
         sys.exit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
@@ -588,7 +584,7 @@ def run() -> None:
             if msg.get("document"):
                 pool.submit(_document, api, tok, chat, msg["document"])
             text = msg.get("text") or msg.get("caption") or ""
-            if not text:
+            if not text or (morning.requested(text) and not (u.get("message") and msg.get("text"))):
                 continue
             parent = msg.get("reply_to_message") or {}
             if str((parent.get("from") or {}).get("id")) == bot_id:

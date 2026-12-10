@@ -7,7 +7,7 @@
   📅 calendar               GATE countdown + the next dated event
   🎯 today's target         applications to reach your daily goal
 
-Sent at 07:25 IST by the cloud radar (radar.yml, mode brief); the laptop timer at 08:00 sends only if it didn't.
+Telegram delivers this report in response to a standalone hi. The CLI previews it locally.
 """
 from __future__ import annotations
 
@@ -18,12 +18,15 @@ import re
 import subprocess
 
 from . import config
-from .config import env
 from .db import DB
-from .notify import job_card, pages, telegram
-from .util import iso, now
+from .notify import job_card, pages
+from .util import now
 
 DAILY_GOAL = 10
+
+
+def requested(text: str) -> bool:
+    return text.strip().casefold() == "hi"
 
 
 def _state_file():
@@ -86,10 +89,10 @@ def next_event(today: dt.date) -> str | None:
 
 def build(db: DB | None = None, today: dt.date | None = None, heartbeat: bool = True) -> dict:
     db = db or DB()
-    today = today or dt.date.today()
+    today = today or now().date()
     st = load_state()
     since = (last_sent(db) or st.get("last_brief")
-             or (dt.datetime.now() - dt.timedelta(days=1)).isoformat(timespec="seconds"))
+             or (now() - dt.timedelta(days=1)).isoformat(timespec="seconds"))
     new = db.query(status=["new", "alerted", "queued"], kind="private", min_score=50, since=since, limit=60)
     new.sort(key=lambda j: (not j["dream"], -j["score"]))
     best = [] if new else db.query(status=["new", "alerted", "queued"], kind="private", min_score=50, limit=5)
@@ -168,33 +171,13 @@ def as_telegram(b: dict) -> str:
 
 
 def last_sent(db: DB) -> str | None:
-    """When a brief last reached Telegram, from the cloud radar or this laptop. It's an event row in jobs.db, so
-    it rides the encrypted cloud state: `hunt sync` brings the cloud's 07:25 send here."""
+    """Most recent successfully delivered brief, including legacy synced events."""
     r = db.c.execute("SELECT MAX(at) FROM events WHERE kind='brief_sent'").fetchone()
     return r[0] if r else None
 
 
-def run(send: bool = False, heartbeat: bool = True, db: DB | None = None) -> dict:
-    import os
-
+def run(heartbeat: bool = True, db: DB | None = None) -> dict:
     from .util import console
-    db = db or DB()
-    if send and (last_sent(db) or "")[:10] == str(now().date()):     # IST, laptop and cloud alike
-        console.print(f"brief already sent today ({last_sent(db)}): not sending again. Telegram /brief shows it")
-        return {}
     b = build(db=db, heartbeat=heartbeat)
-    msgs = as_telegram_pages(b)
-    plain = html.unescape(re.sub(r"<[^>]+>", "", "\n\n".join(msgs)))
-    console.print(plain, markup=False)
-    if send:
-        if not (env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID")):
-            console.print("[yellow]Telegram not configured: brief printed only[/]")
-        elif not all([telegram(m) for m in msgs]):   # offline (laptop just woke): exit 1, systemd retries
-            console.print("[red]Telegram unreachable: brief NOT sent (will retry)[/]")
-            raise SystemExit(1)                      # last_brief untouched: nothing new is skipped
-        else:
-            db.c.execute("INSERT INTO events VALUES ('', ?, 'brief_sent', ?)",
-                         (iso(), "cloud" if os.environ.get("GITHUB_ACTIONS") else "laptop"))
-            db.c.commit()
-    save_state(last_brief=iso())
+    console.print(html.unescape(re.sub(r"<[^>]+>", "", as_telegram(b))), markup=False)
     return b

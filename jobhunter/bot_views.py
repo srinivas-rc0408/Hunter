@@ -17,7 +17,7 @@ COMMAND_MENU = {
     "top": "Best open jobs", "today": "Recently posted jobs", "new": "Recently posted jobs",
     "search": "Search open jobs by role or skill", "show": "Show a job by ID", "company": "Company openings and news",
     "intel": "Company hiring patterns", "govt": "Government notices", "eligible": "Eligible government posts",
-    "deadlines": "Upcoming closing dates", "brief": "Morning brief", "stats": "Application statistics",
+    "deadlines": "Upcoming closing dates", "brief": "How to request your daily update", "stats": "Application statistics",
     "outcomes": "Response and interview rates", "review": "Forms waiting for approval", "form": "Inspect a filled form",
     "fix": "Correct a field", "approve": "Approve the reviewed form for submission", "check": "Open a mobile apply card",
     "laptop": "Open a posting on the laptop", "queue": "Put a job in the queue", "skip": "Hide a job by ID",
@@ -44,7 +44,7 @@ Try <i>list my projects</i>, <i>explain the JobHunter project</i>, or reply to a
 /intel · what a company hires for, from our scans + 90 days of news · <code>intel Birlasoft</code>
 Paste any company or job link (or <i>tell me about Zoho</i>) · a full profile, every fact with its source
 /deadlines · every last date in the next 14 days
-/brief · the morning brief now
+Send <b>hi</b> on its own for your daily update.
 
 <b>Govt</b>
 /govt · open notices, eligible first · <code>govt karnataka</code>, <code>govt central</code>, <code>govt all</code>

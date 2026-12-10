@@ -25,6 +25,24 @@ class Conversations(unittest.TestCase):
         out = bot.handle(q, self.db, chat, **kwargs)
         return out if isinstance(out, str) else "\n".join(out)
 
+    def test_hi_shows_the_brief_and_followups_use_its_cards(self):
+        self.say(f"mark {self.job.id[:8]} as rejected")
+        self.assertIn("Morning brief", self.say(" HI "))
+        self.assertIn("Nothing is waiting", self.say("yes"))
+        self.assertEqual(self.db.get(self.job.id)["status"], "new")
+        self.say("hi")
+        self.assertIn("Example Lab", self.say("Tell me about the first role"))
+        with patch("jobhunter.morning.build", side_effect=AssertionError("unexpected daily brief")), \
+                patch("jobhunter.llm.chat", return_value='{"answer":"Hello!"}'):
+            for message in ("hello", "hi there", "history", "/start", "/brief", "brief", "/today"):
+                self.assertNotIn("Morning brief", self.say(message))
+
+    def test_command_cancels_the_previous_change(self):
+        self.say(f"mark {self.job.id[:8]} as rejected")
+        self.say("/stats")
+        self.assertIn("Nothing is waiting", self.say("yes"))
+        self.assertEqual(self.db.get(self.job.id)["status"], "new")
+
     def test_company_question_uses_directory_alias_and_cites_source(self):
         info = {"description": "Business software", "source": "https://example.org/company"}
         with patch("jobhunter.companies.about", return_value=info):

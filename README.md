@@ -122,7 +122,16 @@ cp config/private.example.yaml config/private.yaml   # fill it in (you already h
    `gh workflow run radar -f mode=full`.
 3. **Log in once:** `hunt login linkedin`, `hunt login naukri`.
 4. **Services:** `./scripts/install-services.sh` sets up the Review Center (http://localhost:8765),
-   Telegram bot, morning brief (cloud 07:25, laptop fallback 08:00), cloud sync, laptop scans and weekly encrypted backups.
+   Telegram bot, daily brief when you message the bot `hi`, cloud sync, laptop scans and weekly encrypted backups.
+
+For Telegram conversations while the PC is off, run the bot on an always-on
+Linux host. The same chat can answer questions and serve the daily brief.
+The server setup includes a live Telegram and AI check before cutover.
+[Set up hosted chat](docs/SETUP.md#telegram-while-the-pc-is-off)
+
+The optional `hunter-upskill` skill builds a learning plan from the requirements
+in your saved jobs and the experience documented in your résumé. Ask “What should
+I learn for my top jobs?” in Codex or Claude Code.
 
 ## Daily use
 
@@ -139,7 +148,7 @@ it *would* send in the Review Center.
 
 ## Daily use without Claude
 
-Everything runs by itself: cloud radar on GitHub, laptop scans every 2 h, the 07:25 brief (from the cloud; the laptop sends at 08:00 only if it didn't), a health
+Send **hi** on its own in your Telegram chat to get the daily brief. Background services include cloud radar on GitHub, laptop scans every 2 h and a health
 check every 30 min (an alert arrives on Telegram the first time something breaks, and once when it's
 fixed), the Sunday 21:00 weekly report and backup (also deletes form screenshots older than 7 days, keeping sent ones, and compacts jobs.db). From your phone: `today`, `top 5`, `search python`,
 `company Zoho`, `govt karnataka`, `eligible`, `deadlines`, `stats`, `outcomes`, `health`, `help`.
@@ -191,7 +200,7 @@ with `STATE_KEY` from your phone notes, then `scripts/install-services.sh`.
 | `hunt sync` / `hunt secrets [--push]` | pull encrypted cloud results / set GitHub secrets |
 | `hunt company <name>` | type a company → pick → every listing (date, place, type, source, link) → apply / track / watch / referral links |
 | `hunt questions` | answer what forms asked that isn't in your files (asked once, never guessed) |
-| `hunt morning [--send]` | morning brief: cloud health, best new jobs, approvals waiting, govt deadlines, GATE countdown |
+| `hunt morning` | local preview of the daily brief: cloud health, best new jobs, approvals waiting, govt deadlines, GATE countdown |
 | `hunt bot` | Telegram bot. **Just type what you want**: *find ML intern jobs in Bengaluru posted this week*, *what does the Birlasoft job need that I don't have?*, *mark ab12cd34 as interview* (any change waits for your **✅ Confirm** tap or a **yes**). Answers about a named job cite its id after each fact, show exactly the cited jobs as cards, re-read the job's own page for deadline / pay / eligibility questions (cached 24 h), and warn first when a job you ask about applying to is flagged as a scam. Fit and comparison questions use NVIDIA's strongest model (nemotron-3-ultra), everything else the fast one. Commands work too: `/top /govt /review /stats /scan /show_<id> /skip_<id> /applied_<id>` |
 | Telegram: *add a column Referral* · *put 'text' in Referral for ab12cd34* · *remove ab12cd34 from the sheet* · *show hidden* | your own tracker columns and hidden rows live in the DB and survive every rewrite; Notes and your columns typed into the .xlsx itself are read back on the next refresh (nothing else is) |
 | Telegram: *how much would a fresher AI engineer get at Zoho?* | **≈ ₹X–Y LPA (estimate, not from the posting)** from AmbitionBox (company + role, 0–1 yr; the role in your city) and Glassdoor/Levels.fyi/Naukri search results, with links, dates and confidence; internships as a monthly stipend; cached 30 days; cards then say *💰 not listed · ≈ ₹X–Y LPA est.* |

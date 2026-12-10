@@ -1,9 +1,0 @@
-[Unit]
-Description=JobHunter morning brief fallback at 08:00: sends only if the cloud's 07:25 brief didn't (runs at boot if the laptop was off)
-
-[Timer]
-OnCalendar=*-*-* 08:00:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the 11 hunter-* skills + the jobhunter skill GLOBALLY for Claude Code
+# Install the hunter-* skills + the jobhunter skill GLOBALLY for Claude Code
 # (~/.claude/skills), so every project and every session can use them.
 # Re-run any time to update. Uses symlinks, so `git pull` updates them too.
 set -euo pipefail

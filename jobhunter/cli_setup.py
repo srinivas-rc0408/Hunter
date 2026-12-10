@@ -17,6 +17,29 @@ PENDING_KEYS = ["location.pincode", "gender", "date_of_birth", "answers.expected
                 "answers.expected_stipend_month", "sc_subgroup", "marital_status"]
 
 
+def check_bot_connection() -> None:
+    """Verify the bot, its destination and a model reply without consuming updates."""
+    import requests
+
+    from . import assistant
+    from .config import env
+    token, chat = env("TELEGRAM_BOT_TOKEN"), env("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        sys.exit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first.")
+    api = f"https://api.telegram.org/bot{token}"
+    try:
+        result = requests.post(f"{api}/getChat", json={"chat_id": chat}, timeout=20).json()
+    except (requests.RequestException, ValueError):
+        sys.exit("Telegram chat check failed. Check network access and bot settings.")
+    if not result.get("ok") or str((result.get("result") or {}).get("id")) != str(chat):
+        sys.exit("Telegram could not verify the configured chat.")
+    print("Telegram can reach the configured chat.", flush=True)
+    reply = assistant._parse(assistant._ask(assistant._prompt("Hello, how are you today?", [], [])) or "")
+    if not reply or not reply.get("answer"):
+        sys.exit("No conversational reply from NVIDIA. Check LLM_PROVIDER and NVIDIA_API_KEYS.")
+    print("NVIDIA returned a conversational answer.")
+
+
 def cmd_doctor(a):
     from . import llm
     from .config import env, get
@@ -55,8 +78,8 @@ def cmd_doctor(a):
     c.print(f"{ok(bool(env('STATE_KEY')))} STATE_KEY (cloud state + backups). Keep a copy off this laptop")
     c.print(f"{ok(bool(shutil.which('gh')))} GitHub CLI (gh) for secrets and workflow control")
     if shutil.which("systemctl"):
-        for u in ("jobhunter-review.service", "jobhunter-bot.service", "jobhunter-sync.timer", "jobhunter-scan.timer",
-                  "jobhunter-morning.timer", "jobhunter-backup.timer"):
+        from .health import active_units
+        for u in active_units():
             r = subprocess.run(["systemctl", "--user", "is-active", u], capture_output=True, text=True)
             c.print(f"{ok(r.stdout.strip() == 'active')} {u} ({r.stdout.strip() or 'missing'})"
                     + ("" if r.stdout.strip() == "active" else ": run scripts/install-services.sh"))

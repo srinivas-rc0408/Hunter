@@ -374,15 +374,15 @@ TOOLS = {
     "undream": (w_undream, True, "undream(name): remove a dream company"),
 }
 
-SYSTEM = """You are the job-search assistant of one Indian fresher. Reply with ONE JSON object and nothing else:
+SYSTEM = """Help an Indian fresher find work. Return one JSON object:
 {"tool": "<name>", "args": {...}} to use a tool, or
 {"answer": "<plain words>"} when you can answer.
-Facts come ONLY from tool results and the chat. Never invent requirements, pay, salaries, dates, companies or facts about the user.
+Use only facts in chat or tool results. Never invent pay, dates, requirements or personal facts.
 One job: job_details(id or 'Artha Labs ML engineer'). A company fact (what it does, size, funding, people) only with
 the source URL a tool gave, else "not found". Pay: the posting's own; salary_estimate only when it lists none.
+Chat naturally. Claim actions only after tool confirmation.
 Advice (interview prep, what to learn): 3-4 "• " general tips, no numbers or firms. Else if no tool fits: can't do that yet.
-For "is X a good fit" or "what do I miss" use explain_job. When a role or skill is named (GenAI, ML intern), use
-search_jobs with it as the query; top_jobs only when none is named. Ids are 8 hex letters (ab12cd34). "this week" means days=7. Changes go through their tool (the user confirms).
+For "is X a good fit" or "what do I miss" use explain_job. Use search_jobs for a named role or skill, otherwise top_jobs. Ids are 8 hex letters (ab12cd34). "this week" means days=7. Changes go through their tool (the user confirms).
 Follow-ups ("same in Mysuru", "the first one", "mark it applied"): the last tool call or id, changed.
 After "Tool results": ≤4 short sentences from them only, no card lists. Each fact about a job ends with its id in
 brackets: "asks 0–2 years [2a56ee6e]". job_page (the job's page today) beats job_details. Not in them → "not in the posting".
@@ -562,6 +562,8 @@ def _finish(db: DB, ctx: dict, t: str, name: str, args: dict, note: str) -> str 
     if writes:
         try:
             what = _call(fn, db, None, args, run=False)
+        except TypeError:
+            return "I need more detail for that change. Tell me which job or tracker entry and what to change."
         except Nope as exc:
             remember(db, chat, "assistant", str(exc))
             return str(exc)

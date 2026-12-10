@@ -18,11 +18,19 @@ from .config import env, get
 from .notify import telegram
 
 UNITS = ("jobhunter-bot.service", "jobhunter-review.service", "jobhunter-scan.service", "jobhunter-sync.service",
-         "jobhunter-morning.service", "jobhunter-backup.service")
+         "jobhunter-backup.service")
 ALWAYS_ON = ("jobhunter-review.service", "jobhunter-bot.service")
-TIMERS = ("jobhunter-sync.timer", "jobhunter-scan.timer", "jobhunter-morning.timer", "jobhunter-backup.timer",
+TIMERS = ("jobhunter-sync.timer", "jobhunter-scan.timer", "jobhunter-backup.timer",
           "jobhunter-health.timer", "jobhunter-weekly.timer")
 MIN_FREE_GB = 2
+
+
+def active_units() -> tuple[str, ...]:
+    role = config.service_role()
+    if role == "chat-host":
+        return ("jobhunter-bot.service", "jobhunter-sync.timer", "jobhunter-backup.timer")
+    units = ALWAYS_ON + TIMERS
+    return tuple(u for u in units if role != "desktop-remote" or u != "jobhunter-bot.service")
 
 
 def _e(s) -> str:
@@ -93,7 +101,7 @@ def checks(live: bool = True) -> list[tuple[bool, str, str]]:
     rows.append((bool(env("STATE_KEY")), "STATE_KEY for backups and the cloud radar", "set STATE_KEY in .env"))
     rows.append((bool(shutil.which("gh")), "GitHub CLI (gh)", "sudo pacman -S github-cli && gh auth login"))
     if shutil.which("systemctl"):
-        for u in ALWAYS_ON + TIMERS:
+        for u in active_units():
             state, _ = _unit(u)
             rows.append((state == "active", f"{u}: {state}",
                          f"systemctl --user restart {u}" if state == "failed" else "scripts/install-services.sh"))

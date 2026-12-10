@@ -48,8 +48,8 @@ def cmd_govt(a):
 
 def cmd_digest(a):
     from . import pipeline
-    pipeline.digest(send=not a.print)
-    _console().print("digest sent" if not a.print else "printed")
+    body = pipeline.digest(send=not a.print)
+    _console().print(body if a.print else "digest emailed", markup=False)
 
 
 # ── browse ─────────────────────────────────────────────────────────────────
@@ -197,7 +197,7 @@ def cmd_review(a):
 
 def cmd_morning(a):
     from .morning import run
-    run(send=a.send, heartbeat=not a.offline)
+    run(heartbeat=not a.offline)
 
 
 def cmd_health(a):
@@ -228,8 +228,12 @@ def cmd_health(a):
 
 
 def cmd_bot(a):
-    from .bot import run
-    run()
+    if a.check:
+        from .cli_setup import check_bot_connection
+        check_bot_connection()
+    else:
+        from .bot import run
+        run()
 
 
 def cmd_backup(a):
@@ -337,7 +341,7 @@ def main(argv=None):
     s.add_argument("--open", action="store_true")
     s.set_defaults(fn=cmd_dashboard)
 
-    s = sub.add_parser("digest", help="send the daily email/Telegram digest")
+    s = sub.add_parser("digest", help="email the daily digest")
     s.add_argument("--print", action="store_true", help="build without sending")
     s.set_defaults(fn=cmd_digest)
 
@@ -393,11 +397,12 @@ def main(argv=None):
     s.set_defaults(fn=cmd_questions)
 
     s = sub.add_parser("morning", help="morning brief: cloud health, best new jobs, approvals, govt deadlines, GATE")
-    s.add_argument("--send", action="store_true", help="also send it to Telegram")
+    s.add_argument("--send", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--offline", action="store_true", help="skip the cloud heartbeat check")
     s.set_defaults(fn=cmd_morning)
 
     s = sub.add_parser("bot", help="Telegram command bot (/top /govt /review /skip …): runs as a service")
+    s.add_argument("--check", action="store_true", help="verify Telegram and a live AI reply without taking over polling")
     s.set_defaults(fn=cmd_bot)
 
     s = sub.add_parser("backup", help="encrypted backup of everything git doesn't hold → ~/jobhunter-backups")
