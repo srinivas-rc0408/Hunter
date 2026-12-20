@@ -125,9 +125,7 @@ def checks(live: bool = True) -> list[tuple[bool, str, str]]:
             hrs += (time.time() - rd["at"]) / 3600
             hb += f" (checked {(time.time() - rd['at']) / 60:.0f} min ago)"
     rows.append((hrs is not None and hrs <= 1.5, hb, "gh workflow enable radar && gh workflow run radar"))
-    from .ops import backup_dir
-    bk = sorted(backup_dir().glob("jobhunter-*.tar.gz.enc"))
-    rows.append((bool(bk), f"backups: {len(bk)}" + (f", newest {bk[-1].name}" if bk else ""), "hunt backup"))
+    rows.append(backup_status())
     prof_dir = config.path(config.cfg("search").get("apply", {}).get("browser_profile_dir", "data/browser-profile"))
     rows.append((prof_dir.exists(), "bot browser profile (LinkedIn/Naukri logins)", "hunt login linkedin && hunt login naukri"))
     for site in ("linkedin", "naukri"):
@@ -143,10 +141,27 @@ def checks(live: bool = True) -> list[tuple[bool, str, str]]:
     return rows
 
 
+def backup_status():
+    from .ops import backup_dir
+    backups = sorted(backup_dir().glob("jobhunter-*.tar.gz.enc"))
+    if not backups:
+        return False, "backups: none", "hunt backup"
+    latest = max(backups, key=lambda path: path.stat().st_mtime)
+    hours = max(0, (time.time() - latest.stat().st_mtime) / 3600)
+    return (hours <= 48, f"backups: {len(backups)}, newest {latest.name} ({hours:.1f} h old)",
+            "hunt backup; check systemctl --user status jobhunter-backup.timer")
+
+
 def _coverage(db=None) -> tuple[bool, str, str]:
     """Searches and boards run in the last 24 h, per source: rotation means a full count = every one ran."""
     from .db import DB
-    cov = {k: v for k, v in (db or DB()).coverage_24h().items() if v[1] > 1}      # 1/1 sources: done or cut, shown in the run
+    owned = db is None
+    db = db if db is not None else DB()
+    try:
+        cov = {k: v for k, v in db.coverage_24h().items() if v[1] > 1}
+    finally:
+        if owned:
+            db.c.close()
     if not cov:
         return True, "scan coverage, last 24 h: no scan yet", ""
     short = [k for k, (d, t) in cov.items() if d < t]

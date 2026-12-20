@@ -400,7 +400,11 @@ def _send_resume(api: str, chat: str) -> None:
 def _document(api: str, tok: str, chat: str, doc: dict) -> None:
     from .resumes import upload_reply, receive
     ok, msg = receive(api, tok, doc)
-    upload_reply(DB(), api, chat, ok, msg, send)
+    db = DB()
+    try:
+        upload_reply(db, api, chat, ok, msg, send)
+    finally:
+        db.c.close()
     log(f"résumé upload: {'saved' if ok else msg}")
 
 
@@ -421,44 +425,48 @@ def _reply(api: str, chat: str, text: str, quoted=()) -> None:
             except requests.RequestException:
                 pass
             done.wait(4)
+    db = DB()
     threading.Thread(target=typing, daemon=True).start()   # "typing…" the moment any message arrives
-    t0 = time.time()
-    brief_at = iso() if morning.requested(text) else None
     try:
-        db = DB()
-        reply = handle(text, db=db, chat=chat, progress=lambda s: send(api, chat, s), quoted=quoted)
-    except Exception as exc:                 # never let one bad command kill the bot
-        log(f"handler error on {text[:40]!r}: {exc!r}")
-        reply = f"⚠️ error: {_e(type(exc).__name__)}: {_e(str(exc)[:200])}"
-    finally:
-        done.set()
-    if reply == "__SHEET__":
-        from .tracker import write
+        t0 = time.time()
+        brief_at = iso() if morning.requested(text) else None
         try:
-            x = write()
-            with open(x, "rb") as fh:
-                response = requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
-                              "caption": "Your applications and email replies, updated just now."},
-                              files={"document": (x.name, fh,
-                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
-                response.raise_for_status()
-        except Exception as exc:
-            send(api, chat, f"Couldn't send the sheet ({type(exc).__name__}). Try /sheet again.")
+            reply = handle(text, db=db, chat=chat, progress=lambda s: send(api, chat, s), quoted=quoted)
+        except Exception as exc:                 # never let one bad command kill the bot
+            log(f"handler error on {text[:40]!r}: {exc!r}")
+            reply = f"⚠️ error: {_e(type(exc).__name__)}: {_e(str(exc)[:200])}"
+        finally:
+            done.set()
+        if reply == "__SHEET__":
+            from .tracker import write
+            try:
+                x = write()
+                with open(x, "rb") as fh:
+                    response = requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
+                                  "caption": "Your applications and email replies, updated just now."},
+                                  files={"document": (x.name, fh,
+                                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+                    response.raise_for_status()
+            except Exception as exc:
+                send(api, chat, f"Couldn't send the sheet ({type(exc).__name__}). Try /sheet again.")
+                return
+            log(f"{text[:40]!r} → sheet sent")
             return
-        log(f"{text[:40]!r} → sheet sent")
-        return
-    if reply == "__RESUME__":
-        _send_resume(api, chat)
-        return
-    parts = reply if isinstance(reply, list) else [reply]       # long replies come as whole pages
-    from . import delivery
-    checkpoint = brief_at if isinstance(reply, list) and getattr(reply, "complete", True) else None
-    delivery.enqueue(db, chat, parts, checkpoint)
-    ok = delivery.drain(db, chat, lambda page, markup: send(api, chat, page, markup))
-    log(f"{text[:40]!r} → {'sent' if ok else 'NOT SENT'} ({len(parts)} msg) in {time.time() - t0:.1f}s")
+        if reply == "__RESUME__":
+            _send_resume(api, chat)
+            return
+        parts = reply if isinstance(reply, list) else [reply]       # long replies come as whole pages
+        from . import delivery
+        checkpoint = brief_at if isinstance(reply, list) and getattr(reply, "complete", True) else None
+        delivery.enqueue(db, chat, parts, checkpoint)
+        ok = delivery.drain(db, chat, lambda page, markup: send(api, chat, page, markup))
+        log(f"{text[:40]!r} → {'sent' if ok else 'NOT SENT'} ({len(parts)} msg) in {time.time() - t0:.1f}s")
+    finally:
+        db.c.close()
 
 def _tick(api: str = "", chat: str = "") -> None:
     from . import delivery, outcomes, urgent
+    db = None
     try:
         db = DB()
         if api and chat:
@@ -471,6 +479,9 @@ def _tick(api: str = "", chat: str = "") -> None:
                 send(api, chat, text, kb)
     except Exception as exc:                 # a reminder problem never stops the bot
         log(f"urgent tick failed: {type(exc).__name__}: {exc}")
+    finally:
+        if db is not None:
+            db.c.close()
 
 def _configure(api: str, chat: str) -> bool:
     try:

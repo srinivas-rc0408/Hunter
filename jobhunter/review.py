@@ -42,11 +42,11 @@ def _start(label: str, args: list[str]) -> tuple[bool, str]:
         logs = config.data_dir() / "logs"
         logs.mkdir(exist_ok=True)
         log = logs / f"{label.replace(' ', '_').replace('/', '_')}.log"
-        fh = open(log, "w", encoding="utf-8")
-        TASK.update(proc=subprocess.Popen([sys.executable, "-m", "jobhunter.cli", *args], cwd=str(config.home()),
-                                          stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                          env={**__import__("os").environ, "COLUMNS": "110"}),
-                    label=label, log=log, started=iso())
+        with open(log, "w", encoding="utf-8") as fh:
+            TASK.update(proc=subprocess.Popen([sys.executable, "-m", "jobhunter.cli", *args], cwd=str(config.home()),
+                                              stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                              env={**__import__("os").environ, "COLUMNS": "110"}),
+                        label=label, log=log, started=iso())
         return True, f"started: {label}"
 
 

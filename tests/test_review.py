@@ -154,5 +154,27 @@ class PrivacyGuard(unittest.TestCase):
         self.assertFalse(leaks, leaks)
 
 
+
+class TaskLogCleanup(unittest.TestCase):
+    def test_parent_closes_task_log_after_launch_and_failure(self):
+        from unittest.mock import patch
+        from jobhunter import review
+        for failure in (False, True):
+            handles = []
+            def launch(*args, **kwargs):
+                handles.append(kwargs["stdout"])
+                self.assertFalse(handles[-1].closed)
+                if failure:
+                    raise OSError("launch failed")
+                return object()
+            with patch.dict(review.TASK, {"proc": None}), patch.object(review.subprocess, "Popen", launch):
+                if failure:
+                    with self.assertRaises(OSError):
+                        review._start("cleanup regression", ["stats"])
+                else:
+                    self.assertTrue(review._start("cleanup regression", ["stats"])[0])
+            self.assertTrue(handles[0].closed)
+
+
 if __name__ == "__main__":
     unittest.main()

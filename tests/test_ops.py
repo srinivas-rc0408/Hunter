@@ -69,7 +69,7 @@ class Morning(unittest.TestCase):
         from unittest import mock
         from jobhunter import morning, bot
         db = DB(HOME / "data" / "delivered.db")
-        with mock.patch.object(bot, "DB", return_value=db), mock.patch.object(bot.requests, "post"), \
+        with mock.patch.object(bot, "DB", side_effect=lambda: DB(db.path)), mock.patch.object(bot.requests, "post"), \
                 mock.patch.object(morning, "as_telegram_pages", return_value=["one", "two"]), \
                 mock.patch.object(bot.news, "catch_up", return_value=["news"]), \
                 mock.patch.object(bot, "send", side_effect=[True, True, False, True, True, True, True]) as send:

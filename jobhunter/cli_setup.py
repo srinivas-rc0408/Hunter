@@ -47,7 +47,7 @@ def cmd_doctor(a):
     ok = lambda b: "[green]✓[/]" if b else "[red]✗[/]"
     prof = config.cfg("profile")
     c.rule("JobHunter doctor")
-    c.print(f"{ok(sys.version_info >= (3, 10))} Python {sys.version.split()[0]}")
+    c.print(f"{ok(sys.version_info >= (3, 12))} Python {sys.version.split()[0]}")
     for mod in ("jobspy", "playwright", "yaml", "bs4", "pdfplumber", "reportlab", "rich"):
         try:
             __import__(mod)
@@ -58,9 +58,14 @@ def cmd_doctor(a):
     c.print(f"{ok(not missing)} profile: " + ("complete" if not missing else "missing " + ", ".join(missing)))
     c.print(f"{ok(config.path('config', 'private.yaml').is_file())} config/private.yaml (personal facts, never committed)")
     resume_ok = config.path("config", "resume.pdf").is_file()
-    filled = "TODO" not in config.path("config", "resume.yaml").read_text()
+    resume_yaml = config.path("config", "resume.yaml")
+    filled = resume_yaml.is_file() and "TODO" not in resume_yaml.read_text()
     c.print(f"{ok(resume_ok or filled)} resume: " + ("config/resume.pdf" if resume_ok else "") +
-            (" + resume.yaml filled" if filled else " (resume.yaml still has TODOs: tailoring uses only filled bullets)"))
+            (" + resume.yaml filled" if filled else
+             " (resume.yaml has TODOs)" if resume_yaml.is_file() else " (resume.yaml missing)"))
+    from .resume_profile import pending, NOTICE
+    review_pending = pending()
+    c.print(f"{ok(not review_pending)} résumé profile review" + (f": {NOTICE}" if review_pending else ""))
     ap = config.cfg("search").get("apply", {})
     if ap.get("resume", "own") == "own":
         from .apply.runner import my_resume
@@ -70,7 +75,8 @@ def cmd_doctor(a):
     c.print(f"{ok(True)} apply mode: {ap.get('mode', 'check')}"
             + (" (you read each filled form and press Submit; fixes are learned)" if ap.get("mode", "check") == "check" else ""))
     c.print(f"{ok(bool(env('TELEGRAM_BOT_TOKEN') and env('TELEGRAM_CHAT_ID')))} Telegram alerts")
-    c.print(f"{ok(bool(env('SMTP_USER') and env('SMTP_PASS')))} email digest")
+    mail = bool(env("SMTP_USER") and env("SMTP_PASS"))
+    c.print(f"{ok(True)} email digest: " + ("on" if mail else "off (optional)"))
     rows = llm.status()
     c.print(f"{ok(llm.available())} LLM (optional; tried in order, templates if none): " + (" → ".join(
         f"{r['prov']} " + (f"[green]{r['model']}[/]" + (f" ({r['keys']} keys)" if r['keys'] > 1 else "")
@@ -86,10 +92,9 @@ def cmd_doctor(a):
     from .morning import cloud_heartbeat
     hb, hrs = cloud_heartbeat()
     c.print(f"{ok(hrs is not None and hrs <= 1.5)} {hb}")
-    from .ops import backup_dir
-    bk = sorted(backup_dir().glob("jobhunter-*.tar.gz.enc"))
-    c.print(f"{ok(bool(bk))} backups: {len(bk)} in {backup_dir()}" + (f" (newest {bk[-1].name})" if bk else
-                                                                      ": run `hunt backup`"))
+    from .health import backup_status
+    backup_ok, backup_text, backup_fix = backup_status()
+    c.print(f"{ok(backup_ok)} {backup_text}" + (f": {backup_fix}" if not backup_ok else ""))
     prof_dir = config.path(config.cfg("search").get("apply", {}).get("browser_profile_dir", "data/browser-profile"))
     c.print(f"{ok(prof_dir.exists())} browser profile (run `hunt login linkedin` and `hunt login naukri`)")
     try:

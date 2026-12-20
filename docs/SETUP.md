@@ -255,7 +255,7 @@ web port.
    reply, and imports radar state while the laptop continues to handle chat.
    Once these checks pass, on the laptop run `./scripts/install-services.sh --desktop-remote`.
    This stops its Telegram receiver. On the server, run
-   `./scripts/install-services.sh --chat-host`. This enables the bot, half-hourly sync and weekly encrypted backups. Re-running the installer
+   `./scripts/install-services.sh --chat-host`. This enables the bot, half-hourly sync and daily encrypted backups. Re-running the installer
    uses the saved role. For a separate connection check use
    `.venv/bin/hunt bot --check`.
 4. With the laptop disconnected, send `/ping` from your phone. The reply
@@ -438,7 +438,7 @@ yourself, then `hunt mark <id> applied`.
 - `hunt update`: pull fixes, refresh Chromium. Then `systemctl --user restart jobhunter-review jobhunter-bot`
 - `hunt answers`: check what the bot learned from you; edit `data/answers.yaml` if anything is wrong
 - `hunt calendar` and `hunt advantages`: deadlines and SC/state benefits still open
-- Backup runs at 21:00 by itself. Once a month, copy the newest file in `~/jobhunter-backups` to Google Drive or a USB stick.
+- Backup runs daily at 21:00 by itself. Once a month, copy the newest file in `~/jobhunter-backups` to Google Drive or a USB stick.
 
 ---
 
@@ -568,7 +568,8 @@ with the local archive, including when a source is down. This builds history fro
 the time collection begins; it cannot guarantee complete historical coverage.
 
 Encrypted backups include the SQLite queue, news archive, chat history, reviewed
-profile, résumé versions and PDF history. For recovery, stop writing services,
+profile, all configuration files, résumé versions and PDF history. Backups older than
+48 hours are flagged by `/health` and `hunt doctor`. For recovery, stop writing services,
 check out the desired code checkpoint, restore the backup with its `STATE_KEY`,
 then restart services. Verify a backup in a separate `JOBHUNTER_HOME` first; never
 run a restoration test over the active database. Forgotten data may still exist

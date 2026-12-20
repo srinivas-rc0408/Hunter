@@ -25,7 +25,7 @@ from .util import console
 
 INCLUDE = ["data/jobs.db", "data/answers.yaml", "data/questions.yaml", "data/state.json", "data/covers", "data/resumes",
            "data/resume-profile.json", "data/resume-versions.json", "data/resume-history",
-           "config/private.yaml", "config/advantages.yaml", "config/resume.pdf", "docs/private", "hunter", ".env"]
+           "config", "docs/private", "hunter", ".env"]
 
 
 def backup_dir() -> Path:

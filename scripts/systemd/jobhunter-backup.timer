@@ -1,8 +1,8 @@
 [Unit]
-Description=JobHunter backup every Sunday 21:00 (catches up after downtime)
+Description=JobHunter backup daily at 21:00 (catches up after downtime)
 
 [Timer]
-OnCalendar=Sun *-*-* 21:00:00
+OnCalendar=*-*-* 21:00:00
 Persistent=true
 
 [Install]

@@ -28,6 +28,23 @@ class Recovery(unittest.TestCase):
         self.db = DB(self.path)
         self.addCleanup(self.db.c.close)
 
+    def test_bot_closes_owned_connections_even_after_handler_failures(self):
+        import sqlite3
+        for failure in (False, True):
+            connection = DB(self.path)
+            with patch.object(bot, "DB", return_value=connection), patch("threading.Thread"), \
+                    patch.object(bot, "handle", side_effect=ValueError("broken") if failure else None,
+                                 return_value="reply"), patch.object(bot, "send", return_value=True):
+                bot._reply("api", "one", "/ping")
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.c.execute("SELECT 1")
+        connection = DB(self.path)
+        with patch.object(bot, "DB", return_value=connection), \
+                patch("jobhunter.urgent.tick", side_effect=ValueError("broken")):
+            bot._tick()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.c.execute("SELECT 1")
+
     def test_failed_page_survives_restart_and_only_then_checkpoints(self):
         delivery.enqueue(self.db, "one", ["first", "second", "third"], "2026-12-16T12:00:00+05:30")
         sent = []
@@ -183,6 +200,7 @@ class ProfileReview(unittest.TestCase):
         news.archive("Hacker News", [news.Story("Saved news", "https://example.org/saved", start, "Publisher")],
                      start, start + dt.timedelta(days=1))
         (self.home / "data" / "resume-versions.json").write_text('[{"v":1}]')
+        (self.home / "config" / "resume.yaml").write_text("summary: Original source facts\n")
         backup_path = self.home / "backups"
         backup_path.mkdir()
         with patch.object(ops, "env", return_value="test-only-key"), patch.object(ops, "backup_dir", return_value=backup_path):
@@ -199,4 +217,6 @@ class ProfileReview(unittest.TestCase):
                 self.assertEqual(resume_profile.read()["approved"], approved)
                 self.assertFalse(resume_profile.pending())
                 self.assertEqual(restored_db.c.execute("SELECT title FROM news_archive").fetchone()[0], "Saved news")
+                self.assertEqual((restored / "config" / "resume.yaml").read_text(),
+                                 "summary: Original source facts\n")
                 self.assertEqual(restored_db.c.execute("PRAGMA integrity_check").fetchone()[0], "ok")

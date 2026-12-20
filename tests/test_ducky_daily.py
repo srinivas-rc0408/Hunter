@@ -86,7 +86,7 @@ class DuckyDaily(unittest.TestCase):
             update = {"message": {"chat": {"id": "resume"}, "caption": "hi",
                                   "document": {"file_name": "resume.pdf", "file_id": "upload"}}}
             with patch.object(bot.requests, "get", side_effect=[meta, download]), \
-                    patch.object(bot, "DB", return_value=db), patch.object(bot, "send", return_value=True) as send:
+                    patch.object(bot, "DB", side_effect=lambda: DB(db.path)), patch.object(bot, "send", return_value=True) as send:
                 bot._handle_update("api", "token", "resume", "bot", update)
             return "\n".join(call.args[2] for call in send.call_args_list)
 
@@ -162,7 +162,7 @@ class DuckyDaily(unittest.TestCase):
         db = DB(HOME / 'data' / 'news-recovery.db')
         partial = news.NewsPages(['A news source is unavailable'], complete=False)
         recovered = news.NewsPages(['News recovered'])
-        with patch.object(bot, 'DB', return_value=db), patch.object(bot.requests, 'post'), \
+        with patch.object(bot, 'DB', side_effect=lambda: DB(db.path)), patch.object(bot.requests, 'post'), \
                 patch.object(bot, 'send', return_value=True), \
                 patch.object(news, 'catch_up', side_effect=[partial, recovered]):
             bot._reply('api', 'catch-up-recovery', 'hi')
