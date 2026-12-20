@@ -64,31 +64,31 @@ def _task() -> dict:
 
 
 def state() -> dict:
-    db = DB()
-    apps = db.applications(limit=400)
-    by_job: dict[str, list] = {}
-    for a in apps:
-        by_job.setdefault(a["job_id"], []).append(a)
-    jobs = db.query(limit=2000, order="dream DESC, score DESC, found_at DESC")
-    keep = ("id", "kind", "title", "company", "location", "url", "urls", "score", "status", "status_at", "dream",
-            "flags", "sources", "reasons", "deadline", "posted_at", "found_at", "pay_min", "pay_period", "notes")
-    out = []
-    for j in jobs:
-        d = {k: j.get(k) for k in keep}
-        d["description"] = (j.get("description") or "")[:2500]
-        d["apps"] = by_job.get(j["id"], [])[:5]
-        out.append(d)
-    from .apply.questions import pending
-    stats = {"tracked": len(out), "to review": sum(1 for j in out if j["status"] in ("needs_you",)),
-             "questions": len(pending()),
-             "applied": db.count("status='applied'"), "interviews": db.count("status='interview'"),
-             "offers": db.count("status='offer'"), "govt": db.count("kind='govt'"),
-             "applied today": db.applied_today()}
-    import datetime as _dt
-    week = (_dt.datetime.now() - _dt.timedelta(days=7)).isoformat()
-    stats["applied this week"] = sum(1 for j in out if j["status"] in ("applied", "interview", "offer", "rejected", "ghosted")
-                                     and (j.get("status_at") or "") >= week)
-    return {"jobs": out, "stats": stats, "task": _task(), "now": iso(), "statuses": STATUSES}
+    with DB() as db:
+        apps = db.applications(limit=400)
+        by_job: dict[str, list] = {}
+        for a in apps:
+            by_job.setdefault(a["job_id"], []).append(a)
+        jobs = db.query(limit=2000, order="dream DESC, score DESC, found_at DESC")
+        keep = ("id", "kind", "title", "company", "location", "url", "urls", "score", "status", "status_at", "dream",
+                "flags", "sources", "reasons", "deadline", "posted_at", "found_at", "pay_min", "pay_period", "notes")
+        out = []
+        for j in jobs:
+            d = {k: j.get(k) for k in keep}
+            d["description"] = (j.get("description") or "")[:2500]
+            d["apps"] = by_job.get(j["id"], [])[:5]
+            out.append(d)
+        from .apply.questions import pending
+        stats = {"tracked": len(out), "to review": sum(1 for j in out if j["status"] in ("needs_you",)),
+                 "questions": len(pending()),
+                 "applied": db.count("status='applied'"), "interviews": db.count("status='interview'"),
+                 "offers": db.count("status='offer'"), "govt": db.count("kind='govt'"),
+                 "applied today": db.applied_today()}
+        import datetime as _dt
+        week = (_dt.datetime.now() - _dt.timedelta(days=7)).isoformat()
+        stats["applied this week"] = sum(1 for j in out if j["status"] in ("applied", "interview", "offer", "rejected", "ghosted")
+                                         and (j.get("status_at") or "") >= week)
+        return {"jobs": out, "stats": stats, "task": _task(), "now": iso(), "statuses": STATUSES}
 
 
 def _safe_file(p: str) -> Path | None:
@@ -165,9 +165,15 @@ class H(BaseHTTPRequestHandler):
         parts = [p for p in urlparse(self.path).path.split("/") if p]
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(n) or b"{}") if 0 < n < 5_000_000 else {}
+            if n < 0:
+                raise ValueError("negative request length")
+            if n >= 5_000_000:
+                return self._json({"ok": False, "msg": "Request body is too large"}, 413)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("expected a JSON object")
         except ValueError:
-            body = {}
+            return self._json({"ok": False, "msg": "Invalid JSON request body"}, 400)
         if parts == ["api", "answer"]:
             from .apply.questions import answer
             try:
@@ -179,7 +185,8 @@ class H(BaseHTTPRequestHandler):
         if parts == ["api", "fix"]:
             from .apply.fixes import fix
             try:
-                ok, msg = fix(DB(), str(body.get("job", "")), int(body.get("n", 0)), str(body.get("value", "")))
+                with DB() as db:
+                    ok, msg = fix(db, str(body.get("job", "")), int(body.get("n", 0)), str(body.get("value", "")))
             except (TypeError, ValueError):
                 ok, msg = False, "bad request"
             return self._json({"ok": ok, "msg": msg})
@@ -210,49 +217,49 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = _start(f"{how} {len(ids)} job(s)", ["apply", *ids] + (["--dry-run"] if how == "preview" else []))
                 return self._json({"ok": ok, "msg": msg})
             return self._json({"ok": True, "msg": f"{len(ids)} job(s) added to your apply queue"})
-        db = DB()
-        if len(parts) >= 3 and parts[0] == "api":
-            act, jid = parts[1], parts[2]
-            j = db.get(jid)
-            if not j and act != "scan":
-                return self._json({"ok": False, "msg": "no such job"}, 404)
-            if act in ("approve", "submitnow", "dry", "fill") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-                return self._json({"ok": False, "msg": "This service can't see your screen, so it can't open the browser. "
-                                   f"Run in a terminal: hunt apply {jid[:8]}{' --approve' if act == 'approve' else ''}"
-                                   " (or re-run scripts/install-services.sh from your desktop session)"})
-            if act == "approve":
-                ok, msg = _start(f"check {jid[:8]} in the browser", ["apply", jid, "--approve"])
-                return self._json({"ok": ok, "msg": (msg + " · read the form in the bot's browser window and press "
-                                                     "Submit on the JobHunter panel") if ok else msg})
-            if act == "submitnow":
-                ok, msg = _start(f"submit {jid[:8]}", ["apply", jid, "--submit"])
+        with DB() as db:
+            if len(parts) >= 3 and parts[0] == "api":
+                act, jid = parts[1], parts[2]
+                j = db.get(jid)
+                if not j and act != "scan":
+                    return self._json({"ok": False, "msg": "no such job"}, 404)
+                if act in ("approve", "submitnow", "dry", "fill") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                    return self._json({"ok": False, "msg": "This service can't see your screen, so it can't open the browser. "
+                                       f"Run in a terminal: hunt apply {jid[:8]}{' --approve' if act == 'approve' else ''}"
+                                       " (or re-run scripts/install-services.sh from your desktop session)"})
+                if act == "approve":
+                    ok, msg = _start(f"check {jid[:8]} in the browser", ["apply", jid, "--approve"])
+                    return self._json({"ok": ok, "msg": (msg + " · read the form in the bot's browser window and press "
+                                                         "Submit on the JobHunter panel") if ok else msg})
+                if act == "submitnow":
+                    ok, msg = _start(f"submit {jid[:8]}", ["apply", jid, "--submit"])
+                    return self._json({"ok": ok, "msg": msg})
+                if act == "dry":
+                    ok, msg = _start(f"preview {jid[:8]}", ["apply", jid, "--dry-run"])
+                    return self._json({"ok": ok, "msg": msg})
+                if act == "fill":
+                    ok, msg = _start(f"apply {jid[:8]}", ["apply", jid])
+                    return self._json({"ok": ok, "msg": msg})
+                if act == "mark" and len(parts) == 4 and parts[3] in STATUSES:
+                    db.set_status(j["id"], parts[3], "review center")
+                    return self._json({"ok": True, "msg": f"marked {parts[3]}"})
+            if parts[:2] == ["api", "browser"]:
+                if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                    return self._json({"ok": False, "msg": "This service can't open windows: run `hunt browser` in a terminal"})
+                url = str(body.get("url") or "")
+                ok, msg = _start("bot browser", ["browser"] + ([url] if url.startswith("http") else []))
+                return self._json({"ok": ok, "msg": msg + (" · press 🎯 Fill this form on any application page" if ok else "")})
+            if parts[:2] == ["api", "applyn"]:
+                n = max(1, min(20, int(body.get("n") or 5)))
+                ok, msg = _start(f"apply to best {n}", ["apply", "--top", str(n)])
+                return self._json({"ok": ok, "msg": msg + (" · check each form in the bot's browser and press Submit" if ok else "")})
+            if parts[:2] == ["api", "scan"]:
+                ok, msg = _start("scan", ["scan"])
                 return self._json({"ok": ok, "msg": msg})
-            if act == "dry":
-                ok, msg = _start(f"preview {jid[:8]}", ["apply", jid, "--dry-run"])
+            if parts[:2] == ["api", "queue"]:
+                ok, msg = _start("apply queue", ["apply", "--top", "10"])
                 return self._json({"ok": ok, "msg": msg})
-            if act == "fill":
-                ok, msg = _start(f"apply {jid[:8]}", ["apply", jid])
-                return self._json({"ok": ok, "msg": msg})
-            if act == "mark" and len(parts) == 4 and parts[3] in STATUSES:
-                db.set_status(j["id"], parts[3], "review center")
-                return self._json({"ok": True, "msg": f"marked {parts[3]}"})
-        if parts[:2] == ["api", "browser"]:
-            if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-                return self._json({"ok": False, "msg": "This service can't open windows: run `hunt browser` in a terminal"})
-            url = str(body.get("url") or "")
-            ok, msg = _start("bot browser", ["browser"] + ([url] if url.startswith("http") else []))
-            return self._json({"ok": ok, "msg": msg + (" · press 🎯 Fill this form on any application page" if ok else "")})
-        if parts[:2] == ["api", "applyn"]:
-            n = max(1, min(20, int(body.get("n") or 5)))
-            ok, msg = _start(f"apply to best {n}", ["apply", "--top", str(n)])
-            return self._json({"ok": ok, "msg": msg + (" · check each form in the bot's browser and press Submit" if ok else "")})
-        if parts[:2] == ["api", "scan"]:
-            ok, msg = _start("scan", ["scan"])
-            return self._json({"ok": ok, "msg": msg})
-        if parts[:2] == ["api", "queue"]:
-            ok, msg = _start("apply queue", ["apply", "--top", "10"])
-            return self._json({"ok": ok, "msg": msg})
-        return self._json({"ok": False, "msg": "unknown action"}, 400)
+            return self._json({"ok": False, "msg": "unknown action"}, 400)
 
 
 def serve(port: int = 8765, open_browser: bool = False) -> None:

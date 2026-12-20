@@ -107,27 +107,27 @@ def answer(key_or_index: str | int, value: str) -> dict:
 def requeue(job_ids: list[str]) -> list[str]:
     """Jobs waiting on you go back to the apply queue once every required field they lacked
     can now be answered from your facts (they then auto-submit on the next `hunt apply`)."""
-    db = DB()
-    open_keys = set(load())
-    out = []
-    for jid in job_ids:
-        j = db.get(jid)
-        if not j or j["status"] != "needs_you":
-            continue
-        apps = db.applications(jid, limit=1)
-        if not apps:
-            continue
-        blocked = False
-        for f in apps[0].get("fields") or []:
-            if not f.get("required") or f.get("basic") or f.get("key") in NEVER_ASK - {"cover_letter"}:
+    with DB() as db:
+        open_keys = set(load())
+        out = []
+        for jid in job_ids:
+            j = db.get(jid)
+            if not j or j["status"] != "needs_you":
                 continue
-            if f.get("key") == "cover_letter" or norm(f.get("label") or "") in open_keys:
-                blocked = True
-                break
-            if not F.answer(f.get("label") or "", f.get("type") or "text").basic:
-                blocked = True
-                break
-        if not blocked:
-            db.set_status(jid, "queued", "all questions answered")
-            out.append(jid)
-    return out
+            apps = db.applications(jid, limit=1)
+            if not apps:
+                continue
+            blocked = False
+            for f in apps[0].get("fields") or []:
+                if not f.get("required") or f.get("basic") or f.get("key") in NEVER_ASK - {"cover_letter"}:
+                    continue
+                if f.get("key") == "cover_letter" or norm(f.get("label") or "") in open_keys:
+                    blocked = True
+                    break
+                if not F.answer(f.get("label") or "", f.get("type") or "text").basic:
+                    blocked = True
+                    break
+            if not blocked:
+                db.set_status(jid, "queued", "all questions answered")
+                out.append(jid)
+        return out

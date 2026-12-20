@@ -57,7 +57,7 @@ class Chat(unittest.TestCase):
     def test_route_never_runs_a_write_tool(self):
         with mock.patch.object(assistant, "_finish", side_effect=AssertionError), \
                 mock.patch("jobhunter.llm.chat", return_value='{"tool": "skip", "args": {"id": "3f2a9c"}}'):
-            from jobhunter.db import DB
+            from _home import test_db as DB
             db = DB(HOME / "data" / "route.db")
             self.assertEqual(assistant.route("skip that Birlasoft one", db), ("skip", {"id": "3f2a9c"}))
             self.assertEqual(assistant.route("mark 3f2a9c applied", db), ("set_status", {"id": "3f2a9c", "status": "applied"}))

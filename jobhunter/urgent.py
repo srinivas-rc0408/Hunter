@@ -6,6 +6,7 @@ skipped, then silence. The pin comes off once you apply or skip it.
 State lives in `events` (urgent, urgent_reminded, urgent_done), so cloud-sent alerts merge into the laptop DB.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import json
@@ -73,30 +74,30 @@ def send(db: DB, j: dict, laptop: bool | None = None) -> bool:
 
 def tick(db: DB | None = None, now: dt.datetime | None = None) -> int:
     """Unpin what you applied to / skipped; remind at 2 h and 6 h, then stop. Returns messages sent."""
-    db = db or DB()
-    now = now or dt.datetime.now(IST)
-    sent = 0
-    open_ = db.c.execute("""SELECT job_id, MIN(at) AS at, MAX(detail) AS detail FROM events WHERE kind='urgent'
-                            AND job_id NOT IN (SELECT job_id FROM events WHERE kind='urgent_done') GROUP BY job_id""")
-    for jid, at, detail in open_.fetchall():
-        j = db.get(jid)
-        mid = (json.loads(detail or "{}") or {}).get("mid")
-        if not j or j["status"] in SETTLED:
-            if mid:
-                notify.tg("unpinChatMessage", message_id=mid)
-            db.event(jid, "urgent_done", j["status"] if j else "gone")
-            continue
-        done = db.c.execute("SELECT COUNT(*) FROM events WHERE job_id=? AND kind='urgent_reminded'", (jid,)).fetchone()[0]
-        start = parse_iso(at)
-        if done >= len(REMIND_H) or not start:
-            continue
-        due = sum((now - start).total_seconds() >= h * 3600 for h in REMIND_H)
-        if due > done:                             # laptop was off past 6 h: one reminder, not two in a row
-            notify.telegram(f"⏰ <b>Still open</b> ({REMIND_H[due - 1]} h): {notify._esc(j['title'][:70])} · "
-                            f"{notify._esc(j['company'])} (score {j.get('score', 0)})\n"
-                            f"📱 /check_{jid[:8]} · 💻 /laptop_{jid[:8]} · ✅ /applied_{jid[:8]} · /skip_{jid[:8]}"
-                            + ("" if due < len(REMIND_H) else "\nLast reminder."))
-            for _ in range(due - done):
-                db.event(jid, "urgent_reminded", iso())
-            sent += 1
-    return sent
+    with DB() if db is None else nullcontext(db) as db:
+        now = now or dt.datetime.now(IST)
+        sent = 0
+        open_ = db.c.execute("""SELECT job_id, MIN(at) AS at, MAX(detail) AS detail FROM events WHERE kind='urgent'
+                                AND job_id NOT IN (SELECT job_id FROM events WHERE kind='urgent_done') GROUP BY job_id""")
+        for jid, at, detail in open_.fetchall():
+            j = db.get(jid)
+            mid = (json.loads(detail or "{}") or {}).get("mid")
+            if not j or j["status"] in SETTLED:
+                if mid:
+                    notify.tg("unpinChatMessage", message_id=mid)
+                db.event(jid, "urgent_done", j["status"] if j else "gone")
+                continue
+            done = db.c.execute("SELECT COUNT(*) FROM events WHERE job_id=? AND kind='urgent_reminded'", (jid,)).fetchone()[0]
+            start = parse_iso(at)
+            if done >= len(REMIND_H) or not start:
+                continue
+            due = sum((now - start).total_seconds() >= h * 3600 for h in REMIND_H)
+            if due > done:                             # laptop was off past 6 h: one reminder, not two in a row
+                notify.telegram(f"⏰ <b>Still open</b> ({REMIND_H[due - 1]} h): {notify._esc(j['title'][:70])} · "
+                                f"{notify._esc(j['company'])} (score {j.get('score', 0)})\n"
+                                f"📱 /check_{jid[:8]} · 💻 /laptop_{jid[:8]} · ✅ /applied_{jid[:8]} · /skip_{jid[:8]}"
+                                + ("" if due < len(REMIND_H) else "\nLast reminder."))
+                for _ in range(due - done):
+                    db.event(jid, "urgent_reminded", iso())
+                sent += 1
+        return sent

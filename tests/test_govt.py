@@ -13,7 +13,8 @@ def setUpModule():
     use(HOME)
 
 
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.notify import govt_card, govt_open  # noqa: E402
 from jobhunter.sources import notice  # noqa: E402
 from test_ops import assert_telegram_html  # noqa: E402

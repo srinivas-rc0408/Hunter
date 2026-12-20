@@ -10,6 +10,7 @@
 Telegram delivers this report in response to a standalone hi. The CLI previews it locally.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import html
@@ -89,50 +90,50 @@ def next_event(today: dt.date) -> str | None:
 
 def build(db: DB | None = None, today: dt.date | None = None, heartbeat: bool = True,
           *, include_today: bool = False) -> dict:
-    db = db or DB()
-    at = now()
-    today = today or at.date()
-    st = load_state()
-    since = (last_sent(db) or st.get("last_brief")
-             or iso(at - dt.timedelta(days=1)))
-    if include_today:
-        since = iso(min(parse_iso(since) or at, dt.datetime.combine(today, dt.time.min, at.tzinfo)))
-    open_jobs = [job for job in db.query(status=["new", "alerted", "queued"], kind="private",
-                 min_score=50, limit=-1, order="dream DESC, score DESC, found_at DESC")
-                 if not job.get("deadline") or job["deadline"] >= today.isoformat()]
-    recent = [job for job in open_jobs if job["found_at"] >= since]
-    new, new_count = recent[:8], len(recent)
-    best = [] if new else open_jobs[:5]
-    open_q = len(open_jobs)
-    changes = db.c.execute(
-        "SELECT kind, COUNT(*) FROM events WHERE at >= ? AND kind IN "
-        "('applied','interview','offer','rejected','filled') GROUP BY kind", (since,)).fetchall()
-    waiting = db.query(status=["needs_you"], limit=50)
-    soon = []
-    for j in db.query(kind="govt", limit=500):
-        if j["status"] in ("applied", "skipped", "rejected", "ghosted") or not j.get("deadline"):
-            continue
-        if "eligibility:ineligible" in (j.get("flags") or []):
-            continue
-        try:
-            d = dt.date.fromisoformat(j["deadline"])
-        except ValueError:
-            continue
-        if 0 <= (d - today).days <= 10:
-            soon.append((d, j))
-    soon.sort(key=lambda x: x[0])
-    from .notify import govt_open
-    govt_top = govt_open([j for j in db.query(kind="govt", limit=1000)
-                          if "eligibility:ineligible" not in (j.get("flags") or [])], today)[:3]
-    applied_today = db.applied_today()
-    hb = cloud_heartbeat() if heartbeat else ("", None)
-    from .apply.questions import pending
-    qs = pending()
-    return {"date": today.isoformat(), "since": since, "new": new, "new_count": new_count, "best": best,
-            "open": open_q, "waiting": waiting, "changes": changes, "include_today": include_today,
-            "govt_soon": soon, "govt_top": govt_top, "applied_today": applied_today, "goal": DAILY_GOAL,
-            "interviews": db.query(status=["interview"], limit=20), "heartbeat": hb,
-            "gate": gate_countdown(today), "next_event": next_event(today), "questions": qs}
+    with DB() if db is None else nullcontext(db) as db:
+        at = now()
+        today = today or at.date()
+        st = load_state()
+        since = (last_sent(db) or st.get("last_brief")
+                 or iso(at - dt.timedelta(days=1)))
+        if include_today:
+            since = iso(min(parse_iso(since) or at, dt.datetime.combine(today, dt.time.min, at.tzinfo)))
+        open_jobs = [job for job in db.query(status=["new", "alerted", "queued"], kind="private",
+                     min_score=50, limit=-1, order="dream DESC, score DESC, found_at DESC")
+                     if not job.get("deadline") or job["deadline"] >= today.isoformat()]
+        recent = [job for job in open_jobs if job["found_at"] >= since]
+        new, new_count = recent[:8], len(recent)
+        best = [] if new else open_jobs[:5]
+        open_q = len(open_jobs)
+        changes = db.c.execute(
+            "SELECT kind, COUNT(*) FROM events WHERE at >= ? AND kind IN "
+            "('applied','interview','offer','rejected','filled') GROUP BY kind", (since,)).fetchall()
+        waiting = db.query(status=["needs_you"], limit=50)
+        soon = []
+        for j in db.query(kind="govt", limit=500):
+            if j["status"] in ("applied", "skipped", "rejected", "ghosted") or not j.get("deadline"):
+                continue
+            if "eligibility:ineligible" in (j.get("flags") or []):
+                continue
+            try:
+                d = dt.date.fromisoformat(j["deadline"])
+            except ValueError:
+                continue
+            if 0 <= (d - today).days <= 10:
+                soon.append((d, j))
+        soon.sort(key=lambda x: x[0])
+        from .notify import govt_open
+        govt_top = govt_open([j for j in db.query(kind="govt", limit=1000)
+                              if "eligibility:ineligible" not in (j.get("flags") or [])], today)[:3]
+        applied_today = db.applied_today()
+        hb = cloud_heartbeat() if heartbeat else ("", None)
+        from .apply.questions import pending
+        qs = pending()
+        return {"date": today.isoformat(), "since": since, "new": new, "new_count": new_count, "best": best,
+                "open": open_q, "waiting": waiting, "changes": changes, "include_today": include_today,
+                "govt_soon": soon, "govt_top": govt_top, "applied_today": applied_today, "goal": DAILY_GOAL,
+                "interviews": db.query(status=["interview"], limit=20), "heartbeat": hb,
+                "gate": gate_countdown(today), "next_event": next_event(today), "questions": qs}
 
 
 def as_telegram_pages(b: dict) -> list[str]:

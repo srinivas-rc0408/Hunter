@@ -16,7 +16,8 @@ os.environ["STATE_KEY"] = "test-key-123"
 os.environ["JOBHUNTER_BACKUP_DIR"] = tempfile.mkdtemp(prefix="jh-bk-")
 
 from html import unescape as html_unescape  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.score import score  # noqa: E402
 
 

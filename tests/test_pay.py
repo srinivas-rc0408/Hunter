@@ -13,7 +13,8 @@ def setUpModule():
     use(HOME)
 
 
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.notify import pay_text  # noqa: E402
 from jobhunter.score import score  # noqa: E402
 from jobhunter.sources import ats_more  # noqa: E402

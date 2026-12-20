@@ -11,7 +11,8 @@ def setUpModule():
     use(HOME)
 
 
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.score import rank_key, score  # noqa: E402
 
 TODAY = dt.date(2026, 11, 25)

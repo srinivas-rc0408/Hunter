@@ -17,7 +17,7 @@ def setUpModule():
 
 import pandas as pd  # noqa: E402
 from jobhunter import health, pipeline  # noqa: E402
-from jobhunter.db import DB  # noqa: E402
+from _home import test_db as DB
 from jobhunter.sources import ats, boards  # noqa: E402
 
 TODAY = str(dt.date.today())

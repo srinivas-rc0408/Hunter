@@ -13,7 +13,8 @@ def setUpModule():
 
 
 from jobhunter import linkinfo  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 
 
 class R:

@@ -9,6 +9,7 @@ Internships: a stipend per month. Results are cached 30 days (table salary_cache
 est_min / est_max (₹ per year) / est_source / est_at, and cards show "💰 not listed · ≈ ₹X–Y LPA est."
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import html
 import json
@@ -154,48 +155,48 @@ def estimate(role: str, company: str = "", location: str = "Bengaluru", experien
              db: DB | None = None, lookup=None) -> dict:
     """{'min','max' (₹/year), 'intern', 'sources', 'confidence', 'note', 'at'} or {'sources': [], 'note': why}.
     lookup: (company_source, role_source, web_sources) for tests."""
-    db = db or DB()
-    ensure(db)
-    key = "|".join(x.lower().strip() for x in (role, company, location, experience))
-    hit = db.c.execute("SELECT at, data FROM salary_cache WHERE key=?", (key,)).fetchone()
-    if hit and time.time() - hit[0] < CACHE_DAYS * 86400:
-        return {**json.loads(hit[1]), "cached": True}
-    cs, rs, ws = lookup or (company_source, role_source, web_sources)
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        fc = ex.submit(cs, company, role) if company else None
-        fr = ex.submit(rs, role, location)
-        fw = ex.submit(ws, company, role) if company else None
-        got = [fc.result() if fc else None, fr.result(), *(fw.result() if fw else [])]
-    sources = [s for s in got if s]
-    res = {"role": role, "company": company, "intern": is_intern(role), "sources": sources,
-           "at": time.strftime("%d %b %Y")}
-    if not sources:
-        res["note"] = "no salary data found for this company and role, or for the role generally"
+    with DB() if db is None else nullcontext(db) as db:
+        ensure(db)
+        key = "|".join(x.lower().strip() for x in (role, company, location, experience))
+        hit = db.c.execute("SELECT at, data FROM salary_cache WHERE key=?", (key,)).fetchone()
+        if hit and time.time() - hit[0] < CACHE_DAYS * 86400:
+            return {**json.loads(hit[1]), "cached": True}
+        cs, rs, ws = lookup or (company_source, role_source, web_sources)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            fc = ex.submit(cs, company, role) if company else None
+            fr = ex.submit(rs, role, location)
+            fw = ex.submit(ws, company, role) if company else None
+            got = [fc.result() if fc else None, fr.result(), *(fw.result() if fw else [])]
+        sources = [s for s in got if s]
+        res = {"role": role, "company": company, "intern": is_intern(role), "sources": sources,
+               "at": time.strftime("%d %b %Y")}
+        if not sources:
+            res["note"] = "no salary data found for this company and role, or for the role generally"
+            return res
+        comp = next((s for s in sources if s["kind"] == "company" and s["n"] >= 3), None)
+        main = comp or next((s for s in sources if s["kind"] == "role"), sources[0])
+        res.update(min=main["min"], max=main["max"])
+        mid = lambda s: (s["min"] + s["max"]) / 2               # noqa: E731
+        others = [s for s in sources if s is not main]
+        spread = max([mid(s) for s in sources]) / min([mid(s) for s in sources])
+        agree = any(max(mid(s), mid(main)) / min(mid(s), mid(main)) <= 1.35 for s in others)
+        notes = []
+        if spread > 1.6:
+            notes.append("sources disagree a lot: " + " vs ".join(fmt(s["min"], s["max"], res["intern"]) for s in sources))
+        if not main["fresher"]:
+            notes.append("no fresher (0–1 yr) data: this is the lowest band reported")
+        if not comp and company:
+            notes.append(f"no {company}-specific data: this is the role in general")
+        if comp and comp["n"] >= 20 and comp["fresher"] and agree and spread <= 1.6:
+            res["confidence"] = "high"
+        elif comp and (comp["fresher"] or comp["n"] >= 10) and comp["n"] >= 5 and spread <= 1.6:
+            res["confidence"] = "medium"
+        else:
+            res["confidence"] = "low"
+        res["note"] = "; ".join(notes)
+        db.c.execute("INSERT OR REPLACE INTO salary_cache VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
+        db.c.commit()
         return res
-    comp = next((s for s in sources if s["kind"] == "company" and s["n"] >= 3), None)
-    main = comp or next((s for s in sources if s["kind"] == "role"), sources[0])
-    res.update(min=main["min"], max=main["max"])
-    mid = lambda s: (s["min"] + s["max"]) / 2               # noqa: E731
-    others = [s for s in sources if s is not main]
-    spread = max([mid(s) for s in sources]) / min([mid(s) for s in sources])
-    agree = any(max(mid(s), mid(main)) / min(mid(s), mid(main)) <= 1.35 for s in others)
-    notes = []
-    if spread > 1.6:
-        notes.append("sources disagree a lot: " + " vs ".join(fmt(s["min"], s["max"], res["intern"]) for s in sources))
-    if not main["fresher"]:
-        notes.append("no fresher (0–1 yr) data: this is the lowest band reported")
-    if not comp and company:
-        notes.append(f"no {company}-specific data: this is the role in general")
-    if comp and comp["n"] >= 20 and comp["fresher"] and agree and spread <= 1.6:
-        res["confidence"] = "high"
-    elif comp and (comp["fresher"] or comp["n"] >= 10) and comp["n"] >= 5 and spread <= 1.6:
-        res["confidence"] = "medium"
-    else:
-        res["confidence"] = "low"
-    res["note"] = "; ".join(notes)
-    db.c.execute("INSERT OR REPLACE INTO salary_cache VALUES (?,?,?)", (key, time.time(), json.dumps(res)))
-    db.c.commit()
-    return res
 
 
 def as_html(res: dict) -> str:

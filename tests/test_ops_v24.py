@@ -21,7 +21,7 @@ def setUpModule():
 
 
 from jobhunter import ops, _git_version  # noqa: E402
-from jobhunter.db import DB  # noqa: E402
+from _home import test_db as DB
 
 
 class Version(unittest.TestCase):

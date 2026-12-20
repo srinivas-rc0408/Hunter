@@ -167,157 +167,157 @@ def _apply(ids, top, min_score, dry, headless, with_cover, approve, submit_now):
     if with_cover and pending():
         console.print(f"[yellow]Cover letter omitted: {NOTICE}[/]")
         with_cover = False
-    db = DB()
-    flows.APPROVED, flows.SUBMIT_NOW = approve, submit_now
-    jobs = queue(db, ids, top, min_score)
-    if not jobs:
-        console.print("Nothing in the queue. Run `hunt scan` first, or lower --min-score.")
-        return []
-    s = config.cfg("search").get("apply", {})
-    hidden = s.get("headless", False) if headless is None else headless
-    flows.VISIBLE = not hidden
-    if flows.checking() and not dry:
-        console.print("[bold]Check mode:[/] the bot fills each form, then a JobHunter panel on the page lists every "
-                      "field. Read it, fix anything on the page, press Submit. Your fixes are remembered.")
-    lo, hi = s.get("pause_range_sec", [35, 90])
-    pw, ctx = B.launch(headless=hidden)
-    page = B.work_page(ctx)
-    done: list[tuple[dict, flows.Outcome]] = []
-    capped: set[str] = set()
-    try:
-        for n, job in enumerate(jobs, 1):
-            console.rule(f"[{n}/{len(jobs)}] {job['title']} · {job['company']} · score {job['score']}")
-            on = applied_before(db, job)
-            if on:
-                console.print(f"   already applied on {on[:10]}: skipped (never twice)")
-                db.event(job["id"], "skip_duplicate", f"already applied on {on[:10]}")
-                continue
-            cap = None if dry else cap_reached(db, flows.site_of(job["url"]))
-            if cap:
-                console.print(f"[yellow]   {cap}: continues tomorrow[/]")
-                if cap not in capped:
-                    capped.add(cap)
-                    notify.telegram(f"⏸ {notify._esc(cap)}, continues tomorrow (human pace, never spam)")
-                continue
-            B.RECORD.clear()
-            B.FORM_URL = ""
-            shots = config.data_dir() / "screens"
-            shots.mkdir(exist_ok=True)
-            B.SNAP_PATH = shots / f"{job['id']}-{int(time.time())}.png"
-            resume, rrep = None, None
-            try:
-                mode = s.get("resume", "own")
-                if mode == "own" and my_resume():
-                    resume = my_resume()
-                    console.print(f"   resume: your own PDF ({resume.name})")
-                else:
-                    rrep = resume_pdf.tailor_job(job, use_llm=True)
-                    resume = Path(rrep["pdf"])
-                    console.print(f"   resume: ATS {rrep['before']} → {rrep['after']} ({rrep['how']})")
-            except Exception as exc:
-                resume = my_resume()
-                console.print(f"[yellow]tailoring failed ({exc}); using {resume}[/]")
-            cover = None
-            if with_cover:
-                cover, rep, how = tailor.cover(job)
-                (config.data_dir() / "covers").mkdir(exist_ok=True)
-                (config.data_dir() / "covers" / f"{job['id']}.txt").write_text(cover, encoding="utf-8")
-            out = None
-            for attempt in (1, 2):
-                pw, ctx, page = _fresh(pw, ctx, page, hidden)
+    with DB() as db:
+        flows.APPROVED, flows.SUBMIT_NOW = approve, submit_now
+        jobs = queue(db, ids, top, min_score)
+        if not jobs:
+            console.print("Nothing in the queue. Run `hunt scan` first, or lower --min-score.")
+            return []
+        s = config.cfg("search").get("apply", {})
+        hidden = s.get("headless", False) if headless is None else headless
+        flows.VISIBLE = not hidden
+        if flows.checking() and not dry:
+            console.print("[bold]Check mode:[/] the bot fills each form, then a JobHunter panel on the page lists every "
+                          "field. Read it, fix anything on the page, press Submit. Your fixes are remembered.")
+        lo, hi = s.get("pause_range_sec", [35, 90])
+        pw, ctx = B.launch(headless=hidden)
+        page = B.work_page(ctx)
+        done: list[tuple[dict, flows.Outcome]] = []
+        capped: set[str] = set()
+        try:
+            for n, job in enumerate(jobs, 1):
+                console.rule(f"[{n}/{len(jobs)}] {job['title']} · {job['company']} · score {job['score']}")
+                on = applied_before(db, job)
+                if on:
+                    console.print(f"   already applied on {on[:10]}: skipped (never twice)")
+                    db.event(job["id"], "skip_duplicate", f"already applied on {on[:10]}")
+                    continue
+                cap = None if dry else cap_reached(db, flows.site_of(job["url"]))
+                if cap:
+                    console.print(f"[yellow]   {cap}: continues tomorrow[/]")
+                    if cap not in capped:
+                        capped.add(cap)
+                        notify.telegram(f"⏸ {notify._esc(cap)}, continues tomorrow (human pace, never spam)")
+                    continue
                 B.RECORD.clear()
+                B.FORM_URL = ""
+                shots = config.data_dir() / "screens"
+                shots.mkdir(exist_ok=True)
+                B.SNAP_PATH = shots / f"{job['id']}-{int(time.time())}.png"
+                resume, rrep = None, None
                 try:
-                    out = flows.run(page, db, job, resume, cover, dry)
-                    break
+                    mode = s.get("resume", "own")
+                    if mode == "own" and my_resume():
+                        resume = my_resume()
+                        console.print(f"   resume: your own PDF ({resume.name})")
+                    else:
+                        rrep = resume_pdf.tailor_job(job, use_llm=True)
+                        resume = Path(rrep["pdf"])
+                        console.print(f"   resume: ATS {rrep['before']} → {rrep['after']} ({rrep['how']})")
                 except Exception as exc:
-                    closed = "closed" in str(exc).lower() or "TargetClosed" in type(exc).__name__
-                    out = flows.Outcome("failed", flows.site_of(job["url"]), why=_plain(exc))
-                    if not (closed and attempt == 1):
+                    resume = my_resume()
+                    console.print(f"[yellow]tailoring failed ({exc}); using {resume}[/]")
+                cover = None
+                if with_cover:
+                    cover, rep, how = tailor.cover(job)
+                    (config.data_dir() / "covers").mkdir(exist_ok=True)
+                    (config.data_dir() / "covers" / f"{job['id']}.txt").write_text(cover, encoding="utf-8")
+                out = None
+                for attempt in (1, 2):
+                    pw, ctx, page = _fresh(pw, ctx, page, hidden)
+                    B.RECORD.clear()
+                    try:
+                        out = flows.run(page, db, job, resume, cover, dry)
                         break
-                    console.print("[yellow]the browser tab closed: retrying this job once[/]")
-            if not B.SNAP_PATH.exists():
+                    except Exception as exc:
+                        closed = "closed" in str(exc).lower() or "TargetClosed" in type(exc).__name__
+                        out = flows.Outcome("failed", flows.site_of(job["url"]), why=_plain(exc))
+                        if not (closed and attempt == 1):
+                            break
+                        console.print("[yellow]the browser tab closed: retrying this job once[/]")
+                if not B.SNAP_PATH.exists():
+                    try:
+                        B.snap(page)
+                    except Exception as err:
+                        log.warning("runner: screenshot of the form failed: %s", err)
+                colour = {"applied": "green", "needs_you": "yellow", "filled": "cyan"}.get(out.status, "red")
+                console.print(f"[bold {colour}]{out.status.upper()}[/]{' (sent automatically)' if out.auto else ''} · {out.site} · {out.why}"
+                              + (f" · learned {out.learned} answers" if out.learned else ""))
                 try:
-                    B.snap(page)
-                except Exception as err:
-                    log.warning("runner: screenshot of the form failed: %s", err)
-            colour = {"applied": "green", "needs_you": "yellow", "filled": "cyan"}.get(out.status, "red")
-            console.print(f"[bold {colour}]{out.status.upper()}[/]{' (sent automatically)' if out.auto else ''} · {out.site} · {out.why}"
-                          + (f" · learned {out.learned} answers" if out.learned else ""))
-            try:
-                url_now = page.url
-            except Exception:
-                url_now = job["url"]
-            if out.status in ("failed", "needs_you") and not flows.checking():
-                try:                                   # what the bot saw, for fixing the flow (stays on this laptop)
-                    (shots / f"{job['id']}-page.html").write_text(page.content(), encoding="utf-8")
-                    console.print(f"   [dim]saved what the bot saw: {B.SNAP_PATH}[/]")
-                except Exception as err:
-                    log.warning("runner: couldn't save the page HTML for %s: %s", job['id'], err)
-            if out.status in ("needs_you", "filled"):
-                from . import questions
-                nq = questions.add_from_record(job["id"], list(B.RECORD), out.site)
-                if nq:
-                    console.print(f"[yellow]❓ {nq} new question(s) for you[/]: answer once with `hunt questions` "
-                                  "(or Review Center → Questions, or Telegram /questions)")
-            conf = B.confirmation(page) if out.status == "applied" and not dry else ""
-            form_url = (job.get("details") or {}).get("apply_url") or B.FORM_URL or url_now
-            db.add_application(job["id"], out.site, out.status, out.auto, approve, dry, out.why, list(B.RECORD),
-                               str(B.SNAP_PATH) if B.SNAP_PATH.exists() else "", str(resume or ""), rrep,
-                               cover or "", url_now, conf, form_url)
-            if conf:
-                console.print(f"   application ID: {conf}")
-            if out.site in ("linkedin", "naukri"):              # /health alert: "run hunt login linkedin"
-                from .. import health
-                out_of = bool(re.search(r"logged out|not logged in", out.why or ""))
-                if out_of or out.status in ("applied", "needs_you", "filled"):
-                    health.set_flag(f"{out.site}_logged_out", out_of)
-            if not dry:
-                detail = f"site={out.site} auto={out.auto} approved={approve} why={out.why[:200]}"
-                if out.status == "applied":
-                    db.set_status(job["id"], "applied", detail)
-                    if not out.why.startswith("you already applied"):
-                        notify.telegram(f"✅ <b>Applied</b>: {notify._esc(job['title'])} · {notify._esc(job['company'])}"
-                                        + (f"\n✎ learned {out.learned} correction(s) from you" if out.learned else ""))
-                elif out.status == "needs_you":
-                    db.set_status(job["id"], "needs_you", detail)
-                    if not flows.checking():           # you weren't at the form: tell your phone
-                        notify.review_needed(job, out.why, list(B.RECORD), B.SNAP_PATH)
-                elif out.status == "skipped":
-                    db.set_status(job["id"], "skipped", detail)
+                    url_now = page.url
+                except Exception:
+                    url_now = job["url"]
+                if out.status in ("failed", "needs_you") and not flows.checking():
+                    try:                                   # what the bot saw, for fixing the flow (stays on this laptop)
+                        (shots / f"{job['id']}-page.html").write_text(page.content(), encoding="utf-8")
+                        console.print(f"   [dim]saved what the bot saw: {B.SNAP_PATH}[/]")
+                    except Exception as err:
+                        log.warning("runner: couldn't save the page HTML for %s: %s", job['id'], err)
+                if out.status in ("needs_you", "filled"):
+                    from . import questions
+                    nq = questions.add_from_record(job["id"], list(B.RECORD), out.site)
+                    if nq:
+                        console.print(f"[yellow]❓ {nq} new question(s) for you[/]: answer once with `hunt questions` "
+                                      "(or Review Center → Questions, or Telegram /questions)")
+                conf = B.confirmation(page) if out.status == "applied" and not dry else ""
+                form_url = (job.get("details") or {}).get("apply_url") or B.FORM_URL or url_now
+                db.add_application(job["id"], out.site, out.status, out.auto, approve, dry, out.why, list(B.RECORD),
+                                   str(B.SNAP_PATH) if B.SNAP_PATH.exists() else "", str(resume or ""), rrep,
+                                   cover or "", url_now, conf, form_url)
+                if conf:
+                    console.print(f"   application ID: {conf}")
+                if out.site in ("linkedin", "naukri"):              # /health alert: "run hunt login linkedin"
+                    from .. import health
+                    out_of = bool(re.search(r"logged out|not logged in", out.why or ""))
+                    if out_of or out.status in ("applied", "needs_you", "filled"):
+                        health.set_flag(f"{out.site}_logged_out", out_of)
+                if not dry:
+                    detail = f"site={out.site} auto={out.auto} approved={approve} why={out.why[:200]}"
+                    if out.status == "applied":
+                        db.set_status(job["id"], "applied", detail)
+                        if not out.why.startswith("you already applied"):
+                            notify.telegram(f"✅ <b>Applied</b>: {notify._esc(job['title'])} · {notify._esc(job['company'])}"
+                                            + (f"\n✎ learned {out.learned} correction(s) from you" if out.learned else ""))
+                    elif out.status == "needs_you":
+                        db.set_status(job["id"], "needs_you", detail)
+                        if not flows.checking():           # you weren't at the form: tell your phone
+                            notify.review_needed(job, out.why, list(B.RECORD), B.SNAP_PATH)
+                    elif out.status == "skipped":
+                        db.set_status(job["id"], "skipped", detail)
+                    else:
+                        db.event(job["id"], "apply_failed", detail)
+                        if after_failure(db, job, out.why):
+                            console.print("[red]gave up on this job after repeated failures: it's on the dashboard[/]")
                 else:
-                    db.event(job["id"], "apply_failed", detail)
-                    if after_failure(db, job, out.why):
-                        console.print("[red]gave up on this job after repeated failures: it's on the dashboard[/]")
-            else:
-                db.event(job["id"], "dry_run", out.why[:200])
-            done.append((job, out))
-            if n < len(jobs) and not dry and out.status == "applied" and not flows.checking():
-                wait = random.uniform(lo, hi)
-                console.print(f"[dim]pausing {wait:.0f}s (human pace)…[/]")
-                time.sleep(wait)
-            # LinkedIn sometimes opens a new tab for external applies: keep one main page
-            for p in ctx.pages[1:]:
+                    db.event(job["id"], "dry_run", out.why[:200])
+                done.append((job, out))
+                if n < len(jobs) and not dry and out.status == "applied" and not flows.checking():
+                    wait = random.uniform(lo, hi)
+                    console.print(f"[dim]pausing {wait:.0f}s (human pace)…[/]")
+                    time.sleep(wait)
+                # LinkedIn sometimes opens a new tab for external applies: keep one main page
+                for p in ctx.pages[1:]:
+                    try:
+                        p.close()
+                    except Exception as err:
+                        log.debug("runner: closing an extra tab: %s", err)
+        finally:
+            prune_screens(db)
+            flows.APPROVED = flows.SUBMIT_NOW = False
+            for closer in (ctx.close, pw.stop):
                 try:
-                    p.close()
+                    closer()
                 except Exception as err:
-                    log.debug("runner: closing an extra tab: %s", err)
-    finally:
-        prune_screens(db)
-        flows.APPROVED = flows.SUBMIT_NOW = False
-        for closer in (ctx.close, pw.stop):
-            try:
-                closer()
-            except Exception as err:
-                log.debug("runner: closing the browser: %s", err)
-    a = sum(1 for _, o in done if o.status == "applied")
-    w = sum(1 for _, o in done if o.status == "needs_you")
-    console.print(f"\n[bold]Applied {a} · waiting for you {w} · other {len(done) - a - w}[/]")
-    if not dry:
-        from ..tracker import refresh
-        x = refresh(db)
-        if x:
-            console.print(f"   Excel tracker updated: {x}")
-    return done
+                    log.debug("runner: closing the browser: %s", err)
+        a = sum(1 for _, o in done if o.status == "applied")
+        w = sum(1 for _, o in done if o.status == "needs_you")
+        console.print(f"\n[bold]Applied {a} · waiting for you {w} · other {len(done) - a - w}[/]")
+        if not dry:
+            from ..tracker import refresh
+            x = refresh(db)
+            if x:
+                console.print(f"   Excel tracker updated: {x}")
+        return done
 
 
 def _plain(exc: Exception) -> str:

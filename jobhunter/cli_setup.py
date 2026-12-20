@@ -196,24 +196,24 @@ def cmd_export_hunter(a):
     (hd / "profile.json").write_text(json.dumps(hp, indent=2, ensure_ascii=False), encoding="utf-8")
     stage = {"applied": "applied", "interview": "interview", "offer": "offer", "rejected": "rejected", "ghosted": "applied",
              "needs_you": "saved", "alerted": "saved", "new": "saved", "queued": "saved", "filled": "saved"}
-    db = DB()
-    roles = []
-    for j in db.query(status=list(stage), kind="private", min_score=a.min, limit=500):
-        applied = next((e["at"][:10] for e in db.events(j["id"]) if e["kind"] == "applied"), None)
-        st = stage[j["status"]]
-        if st in ("applied", "interview", "offer") and not applied:
-            applied = (j.get("status_at") or j["found_at"])[:10]
-        roles.append({"id": j["id"], "company": j["company"], "title": j["title"], "url": j["url"], "stage": st,
-                      "applied": applied, "next_step": None, "next_date": None,
-                      "notes": f"{j['location']}. Fit {j['score']} from jobhunter."})
-    pf = hd / "pipeline.json"
-    old = json.loads(pf.read_text()) if pf.is_file() else {"roles": [], "contacts": [], "threads": []}
-    keep = {r["id"]: r for r in old.get("roles", [])}
-    for r in roles:
-        keep[r["id"]] = {**keep.get(r["id"], {}), **{k: v for k, v in r.items() if v is not None or k not in keep.get(r["id"], {})}}
-    old["roles"] = list(keep.values())
-    pf.write_text(json.dumps(old, indent=2, ensure_ascii=False), encoding="utf-8")
-    _console().print(f"hunter/profile.json + hunter/pipeline.json ({len(old['roles'])} roles) written")
+    with DB() as db:
+        roles = []
+        for j in db.query(status=list(stage), kind="private", min_score=a.min, limit=500):
+            applied = next((e["at"][:10] for e in db.events(j["id"]) if e["kind"] == "applied"), None)
+            st = stage[j["status"]]
+            if st in ("applied", "interview", "offer") and not applied:
+                applied = (j.get("status_at") or j["found_at"])[:10]
+            roles.append({"id": j["id"], "company": j["company"], "title": j["title"], "url": j["url"], "stage": st,
+                          "applied": applied, "next_step": None, "next_date": None,
+                          "notes": f"{j['location']}. Fit {j['score']} from jobhunter."})
+        pf = hd / "pipeline.json"
+        old = json.loads(pf.read_text()) if pf.is_file() else {"roles": [], "contacts": [], "threads": []}
+        keep = {r["id"]: r for r in old.get("roles", [])}
+        for r in roles:
+            keep[r["id"]] = {**keep.get(r["id"], {}), **{k: v for k, v in r.items() if v is not None or k not in keep.get(r["id"], {})}}
+        old["roles"] = list(keep.values())
+        pf.write_text(json.dumps(old, indent=2, ensure_ascii=False), encoding="utf-8")
+        _console().print(f"hunter/profile.json + hunter/pipeline.json ({len(old['roles'])} roles) written")
 
 
 def cmd_setup(a):

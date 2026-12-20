@@ -7,6 +7,7 @@ Commands (also tappable from alerts as /show_<id>, /skip_<id>):
 Reviewed submissions require an explicit approval.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import html
@@ -111,16 +112,16 @@ def _is_command(t: str) -> bool:
 
 def handle(text: str, db: DB | None = None, chat: str = "", progress=None, quoted=()) -> str | list[str]:
     from .chat_info import handle_turn
-    db = db or DB()
-    from .chat_info import questions
-    parts = questions(text)
-    if len(parts) == 1:
-        return handle_turn(parts[0], db, chat, progress, quoted, _dispatch)
-    replies = []
-    for part in parts:
-        out = handle_turn(part, db, chat, progress, quoted, _dispatch)
-        replies.extend(out if isinstance(out, list) else [out])
-    return replies
+    with DB() if db is None else nullcontext(db) as db:
+        from .chat_info import questions
+        parts = questions(text)
+        if len(parts) == 1:
+            return handle_turn(parts[0], db, chat, progress, quoted, _dispatch)
+        replies = []
+        for part in parts:
+            out = handle_turn(part, db, chat, progress, quoted, _dispatch)
+            replies.extend(out if isinstance(out, list) else [out])
+        return replies
 
 
 def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
@@ -361,7 +362,6 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return "Scan started. New matches will arrive as alerts."
     return f"Unknown command /{_e(cmd)}. Send /help"
-
 
 
 def log(msg: str) -> None:

@@ -17,7 +17,8 @@ from jobhunter import config  # noqa: E402
 from jobhunter.apply import browser as B  # noqa: E402
 from jobhunter.apply import fields as F  # noqa: E402
 from jobhunter.apply import flows  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 
 FX = ROOT / "tests" / "fixtures" / "forms"
 JOB = {"id": "chk12345", "title": "ML Intern", "company": "Acme", "score": 80, "dream": False, "url": ""}
@@ -345,6 +346,8 @@ class Dashboard(unittest.TestCase):
                            [{"label": "Notice <period>", "value": "15 days", "basis": "you", "note": "you changed it"}],
                            "", "", None, "", "")
         srv = ThreadingHTTPServer(("127.0.0.1", 0), review.H)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         errs = []
         with sync_playwright() as pw:
@@ -358,7 +361,6 @@ class Dashboard(unittest.TestCase):
             for tab in ("To review", "Questions", "Applied", "Jobs", "Govt", "Everything", "Dashboard"):
                 p.click(f"button.tab:has-text('{tab}')")
             b.close()
-        srv.shutdown()
         self.assertEqual(errs, [])
         self.assertIn("Dashco", body)
         self.assertIn("1 field(s)", body)

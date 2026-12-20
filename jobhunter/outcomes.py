@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import nullcontext
 import html
 import json
 import math
@@ -50,14 +51,16 @@ def buttons_for(text: str, db: DB | None = None, *, chat: str = "") -> dict | No
     """A message with exactly one job card gets that job's outcome buttons; a list of cards gets none.
     A change waiting for you ("I'll mark … Tap ✅ Confirm") gets Confirm / Cancel, tied to that change."""
     if "Tap ✅ Confirm" in (text or ""):
-        row = (db or DB()).c.execute("SELECT at FROM chat_pending WHERE (?='' OR chat=?) ORDER BY at DESC LIMIT 1",
-                                     (chat, chat)).fetchone()
+        with DB() if db is None else nullcontext(db) as store:
+            row = store.c.execute("SELECT at FROM chat_pending WHERE (?='' OR chat=?) ORDER BY at DESC LIMIT 1",
+                                  (chat, chat)).fetchone()
         return {"inline_keyboard": [[{"text": "✅ Confirm", "callback_data": f"c:yes:{row[0]}"},
                                      {"text": "✗ Cancel", "callback_data": f"c:no:{row[0]}"}]]} if row else None
     ids = set(CARD_ID.findall(text or ""))
     if len(ids) != 1:
         return None
-    j = (db or DB()).get(ids.pop())
+    with DB() if db is None else nullcontext(db) as store:
+        j = store.get(ids.pop())
     return keyboard(j) if j else None
 
 
@@ -92,13 +95,13 @@ def on_button(api: str, chat: str, cq: dict, post=None) -> None:
     if str((msg.get("chat") or {}).get("id")) != str(chat):
         post("answerCallbackQuery", callback_query_id=cq.get("id"), text="Not your chat.")
         return
-    db = DB()
-    if (cq.get("data") or "").startswith("c:"):
-        return _confirm(api, chat, db, cq, post)
-    note, markup = tap(db, cq.get("data", ""))
-    post("answerCallbackQuery", callback_query_id=cq.get("id"), text=note[:190])
-    if markup is not None:
-        post("editMessageReplyMarkup", chat_id=chat, message_id=msg.get("message_id"), reply_markup=markup)
+    with DB() as db:
+        if (cq.get("data") or "").startswith("c:"):
+            return _confirm(api, chat, db, cq, post)
+        note, markup = tap(db, cq.get("data", ""))
+        post("answerCallbackQuery", callback_query_id=cq.get("id"), text=note[:190])
+        if markup is not None:
+            post("editMessageReplyMarkup", chat_id=chat, message_id=msg.get("message_id"), reply_markup=markup)
 
 
 def _confirm(api: str, chat: str, db: DB, cq: dict, post) -> None:

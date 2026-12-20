@@ -4,6 +4,7 @@ Every line is counted from stored postings or a dated, linked headline. Patterns
 number of postings behind them, never as certainty; with too little data the answer is "not enough history yet".
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import html
@@ -156,5 +157,5 @@ def report(db: DB, name: str, today: dt.date | None = None, news_fn=companies.ne
 
 def monthly(db: DB | None = None, news_fn=companies.news) -> list[str]:
     """1st of the month: one report per dream company."""
-    db = db or DB()
-    return [report(db, c, news_fn=news_fn) for c in config.cfg("profile").get("dream_companies") or []]
+    with DB() if db is None else nullcontext(db) as db:
+        return [report(db, c, news_fn=news_fn) for c in config.cfg("profile").get("dream_companies") or []]

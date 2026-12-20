@@ -16,7 +16,7 @@ def setUpModule():
 
 
 from jobhunter.apply import flows  # noqa: E402
-from jobhunter.db import DB  # noqa: E402
+from _home import test_db as DB
 
 FX = ROOT / "tests" / "fixtures" / "forms"
 JOB = {"id": "test1234", "title": "ML Intern", "company": "Acme", "score": 80, "dream": False, "url": ""}

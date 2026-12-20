@@ -116,32 +116,32 @@ def run_answers(path: Path = ANSWERS, handle=None) -> dict:
     import time
     from . import assistant, bot
     from .db import DB
-    db = DB()
-    assistant.ensure(db)
-    known = lambda pre: db.c.execute("SELECT 1 FROM jobs WHERE id LIKE ?", (pre + "%",)).fetchone() is not None  # noqa: E731
-    handle = handle or bot.handle
-    rows = []
-    for c in cases_at(path):
-        chat = f"eval-{c['id']}"
-        for t in ("chat_turns", "chat_pending"):
-            db.c.execute(f"DELETE FROM {t} WHERE chat=?", (chat,))
-        db.c.commit()
-        t0 = time.time()
-        try:
-            out = handle(c["text"], db=db, chat=chat, progress=lambda s: None)
-        except Exception as exc:                     # a crash is a miss, never the end of the eval
-            out = f"error: {type(exc).__name__}: {exc}"
-        secs = time.time() - t0
-        msgs = [out] if isinstance(out, str) else list(out)
-        rows.append({**c, **score_answer(c, msgs, known), "secs": round(secs, 2), "reply": _plain(msgs[0] if msgs else "")[:300], "msgs": msgs,
-                     "model": dict(__import__("jobhunter.llm", fromlist=["LAST"]).LAST)})
-        for t in ("chat_turns", "chat_pending"):
-            db.c.execute(f"DELETE FROM {t} WHERE chat=?", (chat,))
-        db.c.commit()
-    secs = sorted(r["secs"] for r in rows)
-    pct = lambda k: round(100 * sum(r[k] for r in rows) / max(len(rows), 1), 1)  # noqa: E731
-    return {"n": len(rows), "accuracy": pct("ok"), "citations": pct("cite_ok"), "cards": pct("cards_ok"),
-            "median": round(statistics.median(secs), 2), "p95": secs[min(len(secs) - 1, int(0.95 * len(secs)))], "rows": rows}
+    with DB() as db:
+        assistant.ensure(db)
+        known = lambda pre: db.c.execute("SELECT 1 FROM jobs WHERE id LIKE ?", (pre + "%",)).fetchone() is not None  # noqa: E731
+        handle = handle or bot.handle
+        rows = []
+        for c in cases_at(path):
+            chat = f"eval-{c['id']}"
+            for t in ("chat_turns", "chat_pending"):
+                db.c.execute(f"DELETE FROM {t} WHERE chat=?", (chat,))
+            db.c.commit()
+            t0 = time.time()
+            try:
+                out = handle(c["text"], db=db, chat=chat, progress=lambda s: None)
+            except Exception as exc:                     # a crash is a miss, never the end of the eval
+                out = f"error: {type(exc).__name__}: {exc}"
+            secs = time.time() - t0
+            msgs = [out] if isinstance(out, str) else list(out)
+            rows.append({**c, **score_answer(c, msgs, known), "secs": round(secs, 2), "reply": _plain(msgs[0] if msgs else "")[:300], "msgs": msgs,
+                         "model": dict(__import__("jobhunter.llm", fromlist=["LAST"]).LAST)})
+            for t in ("chat_turns", "chat_pending"):
+                db.c.execute(f"DELETE FROM {t} WHERE chat=?", (chat,))
+            db.c.commit()
+        secs = sorted(r["secs"] for r in rows)
+        pct = lambda k: round(100 * sum(r[k] for r in rows) / max(len(rows), 1), 1)  # noqa: E731
+        return {"n": len(rows), "accuracy": pct("ok"), "citations": pct("cite_ok"), "cards": pct("cards_ok"),
+                "median": round(statistics.median(secs), 2), "p95": secs[min(len(secs) - 1, int(0.95 * len(secs)))], "rows": rows}
 
 
 def cases_at(path: Path) -> list[dict]:
@@ -168,14 +168,14 @@ def rescore(r: dict, path: Path = ANSWERS) -> dict:
     """Score saved replies again (same replies, current cases and rules): no model calls."""
     import statistics
     from .db import DB
-    db = DB()
-    known = lambda pre: db.c.execute("SELECT 1 FROM jobs WHERE id LIKE ?", (pre + "%",)).fetchone() is not None  # noqa: E731
-    cs = {c["id"]: c for c in cases_at(path)}
-    rows = [{**x, **cs[x["id"]], **score_answer(cs[x["id"]], x["msgs"], known)} for x in r["rows"]]
-    secs = sorted(x["secs"] for x in rows)
-    pct = lambda k: round(100 * sum(x[k] for x in rows) / len(rows), 1)  # noqa: E731
-    return {**r, "rows": rows, "accuracy": pct("ok"), "citations": pct("cite_ok"), "cards": pct("cards_ok"),
-            "median": round(statistics.median(secs), 2), "p95": secs[min(len(secs) - 1, int(0.95 * len(secs)))]}
+    with DB() as db:
+        known = lambda pre: db.c.execute("SELECT 1 FROM jobs WHERE id LIKE ?", (pre + "%",)).fetchone() is not None  # noqa: E731
+        cs = {c["id"]: c for c in cases_at(path)}
+        rows = [{**x, **cs[x["id"]], **score_answer(cs[x["id"]], x["msgs"], known)} for x in r["rows"]]
+        secs = sorted(x["secs"] for x in rows)
+        pct = lambda k: round(100 * sum(x[k] for x in rows) / len(rows), 1)  # noqa: E731
+        return {**r, "rows": rows, "accuracy": pct("ok"), "citations": pct("cite_ok"), "cards": pct("cards_ok"),
+                "median": round(statistics.median(secs), 2), "p95": secs[min(len(secs) - 1, int(0.95 * len(secs)))]}
 
 
 if __name__ == "__main__":

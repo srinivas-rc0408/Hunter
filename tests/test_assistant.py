@@ -17,7 +17,8 @@ def setUpModule():
 
 from jobhunter import assistant, llm  # noqa: E402
 from jobhunter.bot import handle  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.score import score  # noqa: E402
 from test_ops import assert_telegram_html  # noqa: E402
 

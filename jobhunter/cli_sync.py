@@ -78,8 +78,11 @@ def cmd_mail(a):
         return
     if a.reset:
         from .db import DB
-        db = DB(); mail.ensure(db); n = db.c.execute("DELETE FROM mail").rowcount
-        db.c.execute("DELETE FROM mail_state"); db.c.commit()
+        with DB() as db:
+            mail.ensure(db)
+            n = db.c.execute("DELETE FROM mail").rowcount
+            db.c.execute("DELETE FROM mail_state")
+            db.c.commit()
         c.print(f"forgot {n} sorted emails: they'll be re-read and re-sorted now. To remove old Gmail labels, "
                 "delete the 'JobHunter' label in Gmail (your emails stay).")
     r = mail.sync(days=a.days, label=not a.no_label, quiet=False)
@@ -89,12 +92,14 @@ def cmd_mail(a):
     c.print(r if r else "no new application emails")
     from .db import DB
     from .tracker import numbers
-    n = numbers(DB())
+    with DB() as db:
+        n = numbers(db)
     c.print(f"Applications: {n['Applied']} · waiting {n['Waiting']} · interviews {n['Interviews']} · offers {n['Offers']} · "
             f"rejected {n['Rejected']} · response rate {n['Response rate']} · interview rate {n['Interview rate']}")
     from rich.markup import escape
     import re as _re
-    c.print(escape(_re.sub(r"<[^>]+>", "", mail.summary_text(DB(), 7))))
+    with DB() as db:
+        c.print(escape(_re.sub(r"<[^>]+>", "", mail.summary_text(db, 7))))
 
 
 def cmd_sheet(a):

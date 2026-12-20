@@ -25,7 +25,8 @@ from jobhunter import config  # noqa: E402
 
 config.reload()
 from jobhunter.apply.fields import answer  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.score import score  # noqa: E402
 
 FX = ROOT / "tests" / "fixtures" / "forms"
@@ -174,6 +175,25 @@ class TaskLogCleanup(unittest.TestCase):
                 else:
                     self.assertTrue(review._start("cleanup regression", ["stats"])[0])
             self.assertTrue(handles[0].closed)
+
+
+class RequestValidation(unittest.TestCase):
+    def test_invalid_json_and_lengths_return_errors_before_actions(self):
+        import io
+        from unittest.mock import Mock
+        from jobhunter import review
+        for payload, length, status in ((b"[]", "2", 400), (b"null", "4", 400),
+                                        (b"{", "1", 400), (b"", "-1", 400),
+                                        (b"", "invalid", 400), (b"", "5000000", 413)):
+            handler = review.H.__new__(review.H)
+            handler.headers = {"X-JH-Token": review.TOKEN, "Content-Length": length}
+            handler.path = "/api/answer"
+            handler.rfile = io.BytesIO(payload)
+            handler._host_ok = lambda: True
+            handler._json = Mock()
+            handler.do_POST()
+            self.assertEqual(handler._json.call_args.args[1], status)
+            self.assertFalse(handler._json.call_args.args[0]["ok"])
 
 
 if __name__ == "__main__":

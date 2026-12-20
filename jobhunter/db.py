@@ -142,23 +142,33 @@ class DB:
         self.path = Path(path) if path else config.data_dir() / "jobs.db"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)   # a running scan writes too: wait, never fail; scan sources run in threads
-        self.c.row_factory = sqlite3.Row
-        self.c.executescript(SCHEMA)
-        cols = {r[1] for r in self.c.execute("PRAGMA table_info(jobs)")}
-        for col, typ in (("pay_estimate", "TEXT"), ("details", "TEXT DEFAULT '{}'"),     # DBs made before 1.7
-                         ("est_min", "REAL"), ("est_max", "REAL"), ("est_source", "TEXT"), ("est_at", "TEXT")):   # 2.1
-            if col not in cols:
-                self.c.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
-        acols = {r[1] for r in self.c.execute("PRAGMA table_info(applications)")}
-        for col in ("conf_id", "form_url"):                                                  # 2.3
-            if col not in acols:
-                self.c.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''")
-        if "found" not in {r[1] for r in self.c.execute("PRAGMA table_info(coverage)")}:            # 2.6
-            self.c.execute("ALTER TABLE coverage ADD COLUMN found INTEGER")
-        try:                                     # your applications and answers: owner-only (journals inherit it)
-            self.path.chmod(0o600)
-        except OSError:                          # a file someone else owns (a shared copy): leave it
-            pass
+        try:
+            self.c.row_factory = sqlite3.Row
+            self.c.executescript(SCHEMA)
+            cols = {r[1] for r in self.c.execute("PRAGMA table_info(jobs)")}
+            for col, typ in (("pay_estimate", "TEXT"), ("details", "TEXT DEFAULT '{}'"),     # DBs made before 1.7
+                             ("est_min", "REAL"), ("est_max", "REAL"), ("est_source", "TEXT"), ("est_at", "TEXT")):   # 2.1
+                if col not in cols:
+                    self.c.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
+            acols = {r[1] for r in self.c.execute("PRAGMA table_info(applications)")}
+            for col in ("conf_id", "form_url"):                                                  # 2.3
+                if col not in acols:
+                    self.c.execute(f"ALTER TABLE applications ADD COLUMN {col} TEXT DEFAULT ''")
+            if "found" not in {r[1] for r in self.c.execute("PRAGMA table_info(coverage)")}:            # 2.6
+                self.c.execute("ALTER TABLE coverage ADD COLUMN found INTEGER")
+            try:                                     # your applications and answers: owner-only (journals inherit it)
+                self.path.chmod(0o600)
+            except OSError:                          # a file someone else owns (a shared copy): leave it
+                pass
+        except BaseException:
+            self.c.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.c.close()
 
     # ── jobs ────────────────────────────────────────────────────────────────
     def upsert(self, job: Job) -> bool:
@@ -417,31 +427,33 @@ class DB:
         """Pull rows from another jobs.db. New jobs are added; for existing ones
         the more advanced status wins (applied beats alerted, etc.)."""
         o = sqlite3.connect(other_path)
-        o.row_factory = sqlite3.Row
-        added = updated = 0
-        cols = [r[1] for r in self.c.execute("PRAGMA table_info(jobs)")]
-        for r in o.execute("SELECT * FROM jobs"):
-            r = dict(r)
-            mine = self.c.execute("SELECT status, score FROM jobs WHERE id=?", (r["id"],)).fetchone()
-            if mine is None:
-                keys = [k for k in cols if k in r]
-                self.c.execute(f"INSERT INTO jobs ({','.join(keys)}) VALUES ({','.join('?' * len(keys))})",
-                               [r[k] for k in keys])
-                added += 1
-            elif RANK.get(r["status"], 0) > RANK.get(mine["status"], 0):
-                self.c.execute("UPDATE jobs SET status=?, status_at=? WHERE id=?",
-                               (r["status"], r["status_at"], r["id"]))
-                updated += 1
-        for r in o.execute("SELECT * FROM seen_links"):
-            self.c.execute("INSERT OR IGNORE INTO seen_links VALUES (?,?,?,?)", tuple(r))
-        have = {(e["job_id"], e["at"], e["kind"]) for e in
-                self.c.execute("SELECT job_id, at, kind FROM events")}
-        for e in o.execute("SELECT * FROM events"):
-            if (e["job_id"], e["at"], e["kind"]) not in have:
-                self.c.execute("INSERT INTO events VALUES (?,?,?,?)", tuple(e))
-        self.c.commit()
-        o.close()
-        return added, updated
+        try:
+            with self.c:
+                o.row_factory = sqlite3.Row
+                added = updated = 0
+                cols = [r[1] for r in self.c.execute("PRAGMA table_info(jobs)")]
+                for r in o.execute("SELECT * FROM jobs"):
+                    r = dict(r)
+                    mine = self.c.execute("SELECT status, score FROM jobs WHERE id=?", (r["id"],)).fetchone()
+                    if mine is None:
+                        keys = [k for k in cols if k in r]
+                        self.c.execute(f"INSERT INTO jobs ({','.join(keys)}) VALUES ({','.join('?' * len(keys))})",
+                                       [r[k] for k in keys])
+                        added += 1
+                    elif RANK.get(r["status"], 0) > RANK.get(mine["status"], 0):
+                        self.c.execute("UPDATE jobs SET status=?, status_at=? WHERE id=?",
+                                       (r["status"], r["status_at"], r["id"]))
+                        updated += 1
+                for r in o.execute("SELECT * FROM seen_links"):
+                    self.c.execute("INSERT OR IGNORE INTO seen_links VALUES (?,?,?,?)", tuple(r))
+                have = {(e["job_id"], e["at"], e["kind"]) for e in
+                        self.c.execute("SELECT job_id, at, kind FROM events")}
+                for e in o.execute("SELECT * FROM events"):
+                    if (e["job_id"], e["at"], e["kind"]) not in have:
+                        self.c.execute("INSERT INTO events VALUES (?,?,?,?)", tuple(e))
+                return added, updated
+        finally:
+            o.close()
 
 
 def _url_rank(url: str | None) -> int:

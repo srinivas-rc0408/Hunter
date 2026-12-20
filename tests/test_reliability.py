@@ -10,7 +10,7 @@ import requests
 
 from _home import make_home, use
 from jobhunter import bot, chat_memory, config, delivery, news, resume_profile
-from jobhunter.db import DB
+from _home import test_db as DB
 from jobhunter.util import IST
 
 HOME = make_home()

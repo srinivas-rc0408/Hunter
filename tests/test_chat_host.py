@@ -6,7 +6,7 @@ from unittest.mock import patch
 from _home import make_home, use
 from jobhunter import assistant, bot, config, health
 from jobhunter.cli import main
-from jobhunter.db import DB
+from _home import test_db as DB
 
 HOME = make_home()
 

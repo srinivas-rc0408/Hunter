@@ -12,7 +12,8 @@ def setUpModule():
 
 
 from jobhunter import mail, tracker  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 
 
 def raw(sender, subject, body, date="Mon, 23 Nov 2026 10:15:00 +0530", mid=None):
@@ -195,7 +196,7 @@ class Mail(unittest.TestCase):
         self.assertEqual(again, {})                                         # every message handled once
         self.assertEqual(fake.fetched, [])                                  # and the next run reads nothing old
         # the Excel tracker
-        from openpyxl import load_workbook
+        from _home import load_workbook
         p = tracker.write(self.db, HOME / "data" / "t.xlsx")
         wb = load_workbook(p)
         self.assertEqual(wb.sheetnames, ["Dashboard", "Applications", "Email replies", "Referrals"])
@@ -267,7 +268,7 @@ class Mail(unittest.TestCase):
         self.assertEqual(cid("Your application is under review"), "")       # a word, not a number
 
     def test_the_excel_workbook_is_a_real_report(self):
-        from openpyxl import load_workbook
+        from _home import load_workbook
         from openpyxl.chart import BarChart, DoughnutChart
         import datetime as _dt
         ids = list(self.jobs.values())

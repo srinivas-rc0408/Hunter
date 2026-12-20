@@ -408,125 +408,125 @@ def sync(days: int = 30, label: bool = True, quiet: bool = False, imap_factory=N
     user, pw = creds()
     if not (user and pw) and imap_factory is None:
         return {"error": "set GMAIL_USER and GMAIL_APP_PASSWORD in .env (hunt mail --help)"}
-    db = DB()
-    ensure(db)
-    known = {r[0] for r in db.c.execute("SELECT msgid FROM mail")}
-    companies = sorted({norm(r[0]) for r in db.c.execute(
-        "SELECT company FROM jobs WHERE status IN ('applied','interview','offer','rejected','ghosted','needs_you','filled')")} - {""})
-    imap = imap_factory() if imap_factory else imaplib.IMAP4_SSL(HOST)
-    if imap_factory is None:
+    with DB() as db:
+        ensure(db)
+        known = {r[0] for r in db.c.execute("SELECT msgid FROM mail")}
+        companies = sorted({norm(r[0]) for r in db.c.execute(
+            "SELECT company FROM jobs WHERE status IN ('applied','interview','offer','rejected','ghosted','needs_you','filled')")} - {""})
+        imap = imap_factory() if imap_factory else imaplib.IMAP4_SSL(HOST)
+        if imap_factory is None:
+            try:
+                imap.login(user, pw)
+            except imaplib.IMAP4.error as exc:
+                if "application-specific" in str(exc).lower() or "invalid credentials" in str(exc).lower():
+                    return {"error": "Gmail refused the password: GMAIL_APP_PASSWORD must be a 16-letter app password "
+                                     "(myaccount.google.com/apppasswords), not your normal password"}
+                return {"error": f"Gmail login failed: {exc}"}
+        imap.select("INBOX", readonly=not label)
+        import datetime as _dt
+        since = (_dt.date.today() - _dt.timedelta(days=days)).strftime("%d-%b-%Y")
+        last = int((db.c.execute("SELECT v FROM mail_state WHERE k='last_uid'").fetchone() or ["0"])[0] or 0)
+        typ, data = imap.uid("SEARCH", None, f"(SINCE {since})")
+        uids = [int(u) for u in ((data[0] or b"").split() if typ == "OK" else [])]
+        uids = [u for u in uids if u > last][-2000:]          # only mail not looked at before (fast after the first run)
+        counts: dict[str, int] = {}
+        urgent: list[Msg] = []
+        # 1) headers only, 200 at a time: sender + subject decide if the body is worth downloading
+        cand: list[int] = []
+        alerts: list[int] = []                      # Naukri job alert emails: their jobs go to the job list
+        for i in range(0, len(uids), 200):
+            part = ",".join(str(u) for u in uids[i:i + 200])
+            typ, d = imap.uid("FETCH", part, "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")
+            if typ != "OK":
+                continue
+            for item in d or []:
+                if not isinstance(item, tuple):
+                    continue
+                mu = re.search(rb"UID (\d+)", item[0])
+                if not mu:
+                    continue
+                h = parse(mu.group(1).decode(), item[1])
+                if h.msgid not in known and NAUKRI_ALERT.match(h.sender):
+                    alerts.append(int(mu.group(1)))
+                elif h.msgid not in known and is_job_mail(h, companies):
+                    cand.append(int(mu.group(1)))
+                elif h.msgid not in known and companies and any(
+                        c and c.split()[0] in norm(h.sender + " " + h.sender_name + " " + h.subject) for c in companies):
+                    cand.append(int(mu.group(1)))      # names a company you applied to: read the body to decide
+        # 2) full message only for candidates
+        for uid_i in cand:
+            uid = str(uid_i)
+            typ, d = imap.uid("FETCH", uid, "(BODY.PEEK[])")
+            if typ != "OK" or not d or not isinstance(d[0], tuple):
+                continue
+            msg = parse(uid, d[0][1])
+            if msg.msgid in known or not is_job_mail(msg, companies):
+                continue
+            msg.kind = classify(msg)
+            msg.job_id, msg.match = match(db, msg)
+            if not msg.job_id:
+                msg.job_id, msg.match = applied_outside(db, msg)
+                if msg.job_id and msg.kind == "other":
+                    msg.kind = "received"
+            if not msg.job_id:
+                sub = classify(Msg(uid, msg.msgid, msg.at, msg.sender, msg.sender_name, msg.subject, ""))
+                msg.kind = sub if sub in ("offer", "interview", "assessment", "rejected") else "other"
+                if msg.kind == "other":
+                    known.add(msg.msgid)
+                    continue                          # not about an application of yours: leave it alone
+            if msg.job_id and (msg.kind == "received" or any(rx.search(msg.subject) for rx in SENT_TO)):
+                msg.kind = "received" if msg.kind == "other" else msg.kind
+                if mark_applied(db, msg.job_id, msg) and not quiet:
+                    print(f"  ↳ marked applied on {msg.at[:10]} (from this email)")
+                cid = confirmation_id(f"{msg.subject}\n{msg.body[:8000]}")
+                if cid:
+                    db.set_app_meta(msg.job_id, site=_domain_name(msg.sender) or "email", conf_id=cid)
+            moved = _advance(db, msg.job_id, msg.kind, msg) if msg.job_id else None
+            db.c.execute("INSERT OR IGNORE INTO mail VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (msg.msgid, uid, msg.at, msg.sender, msg.sender_name, msg.subject,
+                          " ".join(msg.body.split())[:400], msg.kind, msg.job_id, msg.match, iso()))
+            if msg.job_id:
+                db.event(msg.job_id, f"mail_{msg.kind}", msg.subject[:200])
+            db.c.commit()
+            known.add(msg.msgid)
+            counts[msg.kind] = counts.get(msg.kind, 0) + 1
+            if label:
+                _label(imap, uid, msg.kind)
+            if msg.kind in URGENT:
+                urgent.append(msg)
+            if not quiet:
+                print(f"{LABEL[msg.kind]:<10} {msg.at[:16]}  {msg.subject[:70]}  → {msg.match or 'not matched'}"
+                      + (f"  [status → {moved}]" if moved else ""))
+        # 3) Naukri alerts: each job scored and filtered exactly like a scanned one, then alerted the same way
+        from .pipeline import alert, save
+        new_jobs: list[str] = []
+        for uid_i in alerts:
+            typ, d = imap.uid("FETCH", str(uid_i), "(BODY.PEEK[])")
+            if typ != "OK" or not d or not isinstance(d[0], tuple):
+                continue
+            raw = d[0][1]
+            found = naukri_jobs(_html(raw), parse(str(uid_i), raw).at)
+            fresh = save(db, found)
+            kept = [i for i in fresh if (db.get(i) or {}).get("status") != "filtered"]
+            new_jobs += kept
+            if not quiet:
+                print(f"Naukri alert: {len(found)} jobs, {len(fresh)} new, {len(kept)} match your filters")
+        if new_jobs:
+            counts["naukri_jobs"] = len(new_jobs)
+            alert(db, new_jobs)
+        if uids:
+            db.c.execute("INSERT OR REPLACE INTO mail_state VALUES ('last_uid', ?)", (str(max(uids)),))
+            db.c.commit()
         try:
-            imap.login(user, pw)
-        except imaplib.IMAP4.error as exc:
-            if "application-specific" in str(exc).lower() or "invalid credentials" in str(exc).lower():
-                return {"error": "Gmail refused the password: GMAIL_APP_PASSWORD must be a 16-letter app password "
-                                 "(myaccount.google.com/apppasswords), not your normal password"}
-            return {"error": f"Gmail login failed: {exc}"}
-    imap.select("INBOX", readonly=not label)
-    import datetime as _dt
-    since = (_dt.date.today() - _dt.timedelta(days=days)).strftime("%d-%b-%Y")
-    last = int((db.c.execute("SELECT v FROM mail_state WHERE k='last_uid'").fetchone() or ["0"])[0] or 0)
-    typ, data = imap.uid("SEARCH", None, f"(SINCE {since})")
-    uids = [int(u) for u in ((data[0] or b"").split() if typ == "OK" else [])]
-    uids = [u for u in uids if u > last][-2000:]          # only mail not looked at before (fast after the first run)
-    counts: dict[str, int] = {}
-    urgent: list[Msg] = []
-    # 1) headers only, 200 at a time: sender + subject decide if the body is worth downloading
-    cand: list[int] = []
-    alerts: list[int] = []                      # Naukri job alert emails: their jobs go to the job list
-    for i in range(0, len(uids), 200):
-        part = ",".join(str(u) for u in uids[i:i + 200])
-        typ, d = imap.uid("FETCH", part, "(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])")
-        if typ != "OK":
-            continue
-        for item in d or []:
-            if not isinstance(item, tuple):
-                continue
-            mu = re.search(rb"UID (\d+)", item[0])
-            if not mu:
-                continue
-            h = parse(mu.group(1).decode(), item[1])
-            if h.msgid not in known and NAUKRI_ALERT.match(h.sender):
-                alerts.append(int(mu.group(1)))
-            elif h.msgid not in known and is_job_mail(h, companies):
-                cand.append(int(mu.group(1)))
-            elif h.msgid not in known and companies and any(
-                    c and c.split()[0] in norm(h.sender + " " + h.sender_name + " " + h.subject) for c in companies):
-                cand.append(int(mu.group(1)))      # names a company you applied to: read the body to decide
-    # 2) full message only for candidates
-    for uid_i in cand:
-        uid = str(uid_i)
-        typ, d = imap.uid("FETCH", uid, "(BODY.PEEK[])")
-        if typ != "OK" or not d or not isinstance(d[0], tuple):
-            continue
-        msg = parse(uid, d[0][1])
-        if msg.msgid in known or not is_job_mail(msg, companies):
-            continue
-        msg.kind = classify(msg)
-        msg.job_id, msg.match = match(db, msg)
-        if not msg.job_id:
-            msg.job_id, msg.match = applied_outside(db, msg)
-            if msg.job_id and msg.kind == "other":
-                msg.kind = "received"
-        if not msg.job_id:
-            sub = classify(Msg(uid, msg.msgid, msg.at, msg.sender, msg.sender_name, msg.subject, ""))
-            msg.kind = sub if sub in ("offer", "interview", "assessment", "rejected") else "other"
-            if msg.kind == "other":
-                known.add(msg.msgid)
-                continue                          # not about an application of yours: leave it alone
-        if msg.job_id and (msg.kind == "received" or any(rx.search(msg.subject) for rx in SENT_TO)):
-            msg.kind = "received" if msg.kind == "other" else msg.kind
-            if mark_applied(db, msg.job_id, msg) and not quiet:
-                print(f"  ↳ marked applied on {msg.at[:10]} (from this email)")
-            cid = confirmation_id(f"{msg.subject}\n{msg.body[:8000]}")
-            if cid:
-                db.set_app_meta(msg.job_id, site=_domain_name(msg.sender) or "email", conf_id=cid)
-        moved = _advance(db, msg.job_id, msg.kind, msg) if msg.job_id else None
-        db.c.execute("INSERT OR IGNORE INTO mail VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                     (msg.msgid, uid, msg.at, msg.sender, msg.sender_name, msg.subject,
-                      " ".join(msg.body.split())[:400], msg.kind, msg.job_id, msg.match, iso()))
-        if msg.job_id:
-            db.event(msg.job_id, f"mail_{msg.kind}", msg.subject[:200])
-        db.c.commit()
-        known.add(msg.msgid)
-        counts[msg.kind] = counts.get(msg.kind, 0) + 1
-        if label:
-            _label(imap, uid, msg.kind)
-        if msg.kind in URGENT:
-            urgent.append(msg)
-        if not quiet:
-            print(f"{LABEL[msg.kind]:<10} {msg.at[:16]}  {msg.subject[:70]}  → {msg.match or 'not matched'}"
-                  + (f"  [status → {moved}]" if moved else ""))
-    # 3) Naukri alerts: each job scored and filtered exactly like a scanned one, then alerted the same way
-    from .pipeline import alert, save
-    new_jobs: list[str] = []
-    for uid_i in alerts:
-        typ, d = imap.uid("FETCH", str(uid_i), "(BODY.PEEK[])")
-        if typ != "OK" or not d or not isinstance(d[0], tuple):
-            continue
-        raw = d[0][1]
-        found = naukri_jobs(_html(raw), parse(str(uid_i), raw).at)
-        fresh = save(db, found)
-        kept = [i for i in fresh if (db.get(i) or {}).get("status") != "filtered"]
-        new_jobs += kept
-        if not quiet:
-            print(f"Naukri alert: {len(found)} jobs, {len(fresh)} new, {len(kept)} match your filters")
-    if new_jobs:
-        counts["naukri_jobs"] = len(new_jobs)
-        alert(db, new_jobs)
-    if uids:
-        db.c.execute("INSERT OR REPLACE INTO mail_state VALUES ('last_uid', ?)", (str(max(uids)),))
-        db.c.commit()
-    try:
-        imap.logout()
-    except Exception as err:
-        log.debug("mail: IMAP logout: %s", err)
-    for m in urgent:
-        notify.telegram(alert_text(db, m))
-    if counts:
-        from .tracker import refresh
-        refresh(db)
-    return counts
+            imap.logout()
+        except Exception as err:
+            log.debug("mail: IMAP logout: %s", err)
+        for m in urgent:
+            notify.telegram(alert_text(db, m))
+        if counts:
+            from .tracker import refresh
+            refresh(db)
+        return counts
 
 
 def alert_text(db: DB, m: Msg) -> str:

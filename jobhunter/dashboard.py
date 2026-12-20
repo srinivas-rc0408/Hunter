@@ -67,24 +67,24 @@ function render(){
 
 
 def build() -> str:
-    db = DB()
-    jobs = db.query(limit=3000, order="kind='govt' DESC, dream DESC, score DESC, found_at DESC")
-    keep = ("id", "kind", "title", "company", "location", "url", "score", "status", "dream", "flags", "sources",
-            "reasons", "deadline", "posted_at", "description")
-    data = [{k: j.get(k) for k in keep} for j in jobs]
-    for d in data:
-        d["description"] = (d["description"] or "")[:1500]
-    stats = {
-        "jobs tracked": len(data),
-        "new / alerted": db.count("status IN ('new','alerted')"),
-        "waiting for you": db.count("status='needs_you'"),
-        "applied": db.count("status='applied'"),
-        "interviews": db.count("status='interview'"),
-        "govt notices": db.count("kind='govt'"),
-    }
-    st_html = "".join(f'<div class="stat"><b>{v}</b>{html.escape(k)}</div>' for k, v in stats.items())
-    out = PAGE.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/")) \
-              .replace("__STATS__", st_html).replace("__UPDATED__", iso())
-    f = config.data_dir() / "dashboard.html"
-    f.write_text(out, encoding="utf-8")
-    return str(f)
+    with DB() as db:
+        jobs = db.query(limit=3000, order="kind='govt' DESC, dream DESC, score DESC, found_at DESC")
+        keep = ("id", "kind", "title", "company", "location", "url", "score", "status", "dream", "flags", "sources",
+                "reasons", "deadline", "posted_at", "description")
+        data = [{k: j.get(k) for k in keep} for j in jobs]
+        for d in data:
+            d["description"] = (d["description"] or "")[:1500]
+        stats = {
+            "jobs tracked": len(data),
+            "new / alerted": db.count("status IN ('new','alerted')"),
+            "waiting for you": db.count("status='needs_you'"),
+            "applied": db.count("status='applied'"),
+            "interviews": db.count("status='interview'"),
+            "govt notices": db.count("kind='govt'"),
+        }
+        st_html = "".join(f'<div class="stat"><b>{v}</b>{html.escape(k)}</div>' for k, v in stats.items())
+        out = PAGE.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/")) \
+                  .replace("__STATS__", st_html).replace("__UPDATED__", iso())
+        f = config.data_dir() / "dashboard.html"
+        f.write_text(out, encoding="utf-8")
+        return str(f)

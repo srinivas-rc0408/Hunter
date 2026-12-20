@@ -19,7 +19,8 @@ def setUpModule():
 
 from jobhunter import answer, assistant, outcomes  # noqa: E402
 from jobhunter.bot import handle  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.score import score  # noqa: E402
 
 REAL_PAGE = answer.page
@@ -299,7 +300,7 @@ class Confirm(Base):
         calls, sent = [], []
         post = lambda method, **kw: calls.append((method, kw))  # noqa: E731
         cq = lambda data, chat=42: {"id": "q", "data": data, "message": {"message_id": 9, "chat": {"id": chat}}}  # noqa: E731
-        with mock.patch.object(outcomes, "DB", lambda: self.db), mock.patch("jobhunter.bot.send", lambda a, c, t, markup=None: sent.append(t) or True):
+        with mock.patch.object(outcomes, "DB", lambda: DB(self.db.path)), mock.patch("jobhunter.bot.send", lambda a, c, t, markup=None: sent.append(t) or True):
             outcomes.on_button("api", "42", cq(yes, chat=7), post)          # another chat: refused
             self.assertEqual(self.db.get(jid)["status"], "new")
             outcomes.on_button("api", "42", cq("c:yes:1"), post)            # a stamp that isn't the waiting change
@@ -313,7 +314,7 @@ class Confirm(Base):
         jid = self.uni["id"][:8]
         out = self.say(f"mark {jid} as rejected", Model("x", first={"tool": "set_status", "args": {"id": jid, "status": "rejected"}}))
         no = outcomes.buttons_for(out, self.db)["inline_keyboard"][0][1]["callback_data"]
-        with mock.patch.object(outcomes, "DB", lambda: self.db), mock.patch("jobhunter.bot.send", lambda *a: None):
+        with mock.patch.object(outcomes, "DB", lambda: DB(self.db.path)), mock.patch("jobhunter.bot.send", lambda *a: None):
             outcomes.on_button("api", "42", {"id": "q", "data": no, "message": {"chat": {"id": 42}}}, lambda m, **k: None)
         self.assertEqual(self.db.get(jid)["status"], "new")
 

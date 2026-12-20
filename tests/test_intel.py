@@ -35,7 +35,7 @@ class Analyse(unittest.TestCase):
         self.assertEqual(a["likely"], [])
 
     def test_report_says_not_enough_history(self):
-        from jobhunter.db import DB
+        from _home import test_db as DB
         t = intel.report(DB(), "Nowhere Labs", news_fn=lambda *a: [])
         self.assertIn("Not enough history yet", t)
         self.assertIn("none found", t)

@@ -51,7 +51,8 @@ class Wired(unittest.TestCase):
     def setUp(self):
         import datetime as dt
         from jobhunter import assistant
-        from jobhunter.db import DB, Job
+        from _home import test_db as DB
+        from jobhunter.db import Job
         self.db = DB(HOME / "data" / "ground.db")
         j = Job("ML Intern", "Gen Labs", "Bengaluru", url="https://x.example/g", source="linkedin",
                 description="Python and PyTorch. Stipend ₹12,000 a month.", posted_at=str(dt.date.today()))

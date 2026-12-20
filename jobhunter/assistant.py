@@ -8,6 +8,7 @@ Obvious questions ("what did I apply to this week", "send me the sheet", "more")
 Chat uses NVIDIA with a shared deadline across model attempts.
 """
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import html
@@ -113,7 +114,8 @@ def live_scan(query: str, location: str, days: int | None = None, wait: float = 
         errors: list[str] = []
         jobs = boards.scan(errors, sites=[site], queries=[{"term": query}], locations=[_full_place(location)],
                            hours_old=24 * (days or 7), quiet=True)
-        save(DB(), jobs)
+        with DB() as db:
+            save(db, jobs)
         got[0] += len(jobs)
     ts = [threading.Thread(target=one, args=(s,), daemon=True) for s in ("linkedin", "naukri")]
     end = time.time() + wait
@@ -438,104 +440,104 @@ YES = re.compile(r"^(?:yes|y|yeah|yep|yes please|confirm|do it|ok(?:ay)?(?: do i
 
 def reply(text: str, chat: str = "", db: DB | None = None, progress=None, *, posting=None,
           resume_pdf: str = "") -> str | list[str]:
-    db = db or DB()
-    ensure(db)
-    chat = chat or str(env("TELEGRAM_CHAT_ID") or "me")
-    ctx = {"chat": chat, "progress": progress or (lambda s: None)}
-    t = (text or "").strip()
-    llm.LAST.clear()                                     # so the reply knows which AI answered THIS message
-    pend = db.c.execute("SELECT at, tool, args FROM chat_pending WHERE chat=?", (chat,)).fetchone()
-    db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
-    db.c.commit()
-    if pend and NO.match(t):
-        return "Cancelled: nothing changed."
-    if YES.match(t):
-        if not pend or time.time() - pend[0] > 900:
-            return "Nothing is waiting for a yes. Tell me what to change."
-        out = _call(TOOLS[pend[1]][0], db, None, json.loads(pend[2]), run=True)
-        return out
-    if MORE.match(t):
-        key, today = "chat_more:" + chat, str(dt.date.today())
-        rest = [j for jid in db.state(key, []) if (j := db.get(jid)) and j["status"] in OPEN
-                and (not j["deadline"] or j["deadline"] >= today)]
-        db.set_state(key, [j["id"] for j in rest[5:]])
-        if not rest:
-            return "Nothing more to show. Ask me for a search."
-        return _join([*(_card(j, db) for j in rest[:5]), *([f"{len(rest) - 5} more: say 'more'"] if len(rest) > 5 else [])])
-    hit, ctx["q"] = _fast(db, t), t
-    fresh = bool(posting or answer.LIVE.search(t))
-    asks = fresh or (not hit or hit[0] in GENERAL) and bool(
-        QUESTION.search(t) or answer.topics(t) or re.match(r"(?:open|read|check|tell me)\b", t, re.I))
-    jobs, steps = answer.prefetch(db, ctx, t, t_job_details, answer.posting_url, posting=posting) \
-        if asks else ([], [])                             # the job a question names: its posting (and page) before the model
-    pages_read = [s["result"] for s in steps if s["tool"] == "job_page"]
-    has_live = any("says" in page for page in pages_read)
-    if fresh and not has_live and (jobs or posting):
-        source = answer.sources(steps) or "The tracker has no posting link to check."
-        return _join(["I couldn't verify the current posting.", _e(source),
-                      *(_card(j, db) for j in jobs)])
-    if len(pages_read) == 1 and has_live:
-        page = pages_read[0]
-        line = ""
-        if years := answer.stated_experience(page["says"], t):
-            line = f"The posting lists {years} year{'s' if years != '1' else ''} of experience."
-        elif mode := answer.stated_work_mode(page["says"], t):
-            line = f"The posting lists the work mode as {mode}."
-        if line:
-            cited = answer.cite(line, steps, jobs)
-            return _join([_e(cited), _e(answer.sources(steps)), *_named(db, cited, live=True)])
-    if len(jobs) == 1 and not has_live and (duration := answer.stated_duration(jobs[0], t)):
-        return _join([_e(duration), _card(jobs[0], db)])
-    if hit and not (fresh and (pages_read or jobs) or jobs and hit[0] in GENERAL):
-        return _finish(db, ctx, *hit)
-    if not jobs and not pages_read and (d := answer.closing_days(t)):
-        return _finish(db, ctx, "closing_soon", d, "")
-    hist = chat_memory.context(db, chat, t)
-    if not jobs and not pages_read and (m := PAYS.search(t)):  # the postings' own pay, highest first
-        paid = answer.best_paid(db_search(db, m["r"] or m["r2"]))[:5]
-        steps.append({"tool": "search_jobs", "args": {"query": m["r"] or m["r2"]}, "result": [_brief(j) for j in paid]})
-    strong = bool(answer.ANALYSIS.search(t))           # fit, compare, should I apply: the stronger model
-    if not resume_pdf and (strong or re.search(r"\b(?:résumé|resume|cv|uploaded pdf)\b", t, re.I)):
-        from .resumes import active_text
-        resume_pdf = active_text()
-    deadline = time.monotonic() + MODEL_BUDGET
-    for _ in range(STEPS):
-        raw = _ask(_prompt(t, hist, steps, resume_pdf), STRONG + _models() if strong else None, 6 if strong else 8,
-                   deadline=deadline)
-        if raw is None:
+    with DB() if db is None else nullcontext(db) as db:
+        ensure(db)
+        chat = chat or str(env("TELEGRAM_CHAT_ID") or "me")
+        ctx = {"chat": chat, "progress": progress or (lambda s: None)}
+        t = (text or "").strip()
+        llm.LAST.clear()                                     # so the reply knows which AI answered THIS message
+        pend = db.c.execute("SELECT at, tool, args FROM chat_pending WHERE chat=?", (chat,)).fetchone()
+        db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
+        db.c.commit()
+        if pend and NO.match(t):
+            return "Cancelled: nothing changed."
+        if YES.match(t):
+            if not pend or time.time() - pend[0] > 900:
+                return "Nothing is waiting for a yes. Tell me what to change."
+            out = _call(TOOLS[pend[1]][0], db, None, json.loads(pend[2]), run=True)
+            return out
+        if MORE.match(t):
+            key, today = "chat_more:" + chat, str(dt.date.today())
+            rest = [j for jid in db.state(key, []) if (j := db.get(jid)) and j["status"] in OPEN
+                    and (not j["deadline"] or j["deadline"] >= today)]
+            db.set_state(key, [j["id"] for j in rest[5:]])
+            if not rest:
+                return "Nothing more to show. Ask me for a search."
+            return _join([*(_card(j, db) for j in rest[:5]), *([f"{len(rest) - 5} more: say 'more'"] if len(rest) > 5 else [])])
+        hit, ctx["q"] = _fast(db, t), t
+        fresh = bool(posting or answer.LIVE.search(t))
+        asks = fresh or (not hit or hit[0] in GENERAL) and bool(
+            QUESTION.search(t) or answer.topics(t) or re.match(r"(?:open|read|check|tell me)\b", t, re.I))
+        jobs, steps = answer.prefetch(db, ctx, t, t_job_details, answer.posting_url, posting=posting) \
+            if asks else ([], [])                             # the job a question names: its posting (and page) before the model
+        pages_read = [s["result"] for s in steps if s["tool"] == "job_page"]
+        has_live = any("says" in page for page in pages_read)
+        if fresh and not has_live and (jobs or posting):
+            source = answer.sources(steps) or "The tracker has no posting link to check."
+            return _join(["I couldn't verify the current posting.", _e(source),
+                          *(_card(j, db) for j in jobs)])
+        if len(pages_read) == 1 and has_live:
+            page = pages_read[0]
+            line = ""
+            if years := answer.stated_experience(page["says"], t):
+                line = f"The posting lists {years} year{'s' if years != '1' else ''} of experience."
+            elif mode := answer.stated_work_mode(page["says"], t):
+                line = f"The posting lists the work mode as {mode}."
+            if line:
+                cited = answer.cite(line, steps, jobs)
+                return _join([_e(cited), _e(answer.sources(steps)), *_named(db, cited, live=True)])
+        if len(jobs) == 1 and not has_live and (duration := answer.stated_duration(jobs[0], t)):
+            return _join([_e(duration), _card(jobs[0], db)])
+        if hit and not (fresh and (pages_read or jobs) or jobs and hit[0] in GENERAL):
+            return _finish(db, ctx, *hit)
+        if not jobs and not pages_read and (d := answer.closing_days(t)):
+            return _finish(db, ctx, "closing_soon", d, "")
+        hist = chat_memory.context(db, chat, t)
+        if not jobs and not pages_read and (m := PAYS.search(t)):  # the postings' own pay, highest first
+            paid = answer.best_paid(db_search(db, m["r"] or m["r2"]))[:5]
+            steps.append({"tool": "search_jobs", "args": {"query": m["r"] or m["r2"]}, "result": [_brief(j) for j in paid]})
+        strong = bool(answer.ANALYSIS.search(t))           # fit, compare, should I apply: the stronger model
+        if not resume_pdf and (strong or re.search(r"\b(?:résumé|resume|cv|uploaded pdf)\b", t, re.I)):
+            from .resumes import active_text
+            resume_pdf = active_text()
+        deadline = time.monotonic() + MODEL_BUDGET
+        for _ in range(STEPS):
+            raw = _ask(_prompt(t, hist, steps, resume_pdf), STRONG + _models() if strong else None, 6 if strong else 8,
+                       deadline=deadline)
+            if raw is None:
+                if has_live:
+                    break
+                return _join([FAIL, *(_card(j, db) for j in jobs)]) if jobs else FAIL
+            obj = _parse(raw)
+            if obj is None or "answer" in obj or obj.get("tool") not in TOOLS:
+                if obj and obj.get("tool"):
+                    steps.append({"tool": obj["tool"], "error": "no such tool"})
+                    continue
+                ans = _grounded(str((obj or {}).get("answer") or llm.clean(raw)), t, steps, hist, resume_pdf)
+                ans = answer.cite(re.sub(r"(?:[;,]\s*|\s+)(?=• )", "\n", ans).strip(), steps, jobs)   # "• a; • b" → lines
+                warn, src = answer.scam_note(db, t, ans, jobs), answer.sources(steps)
+                if resume_pdf:
+                    src = "\n".join(filter(None, (src, "Résumé source · current PDF")))
+                head = "\n\n".join(x for x in (warn and f"<b>{_e(warn)}</b>", _e(ans), _e(src)) if x)
+                return _join([head] + _named(db, ans, live=has_live))
+            name, args = obj["tool"], obj.get("args") or {}
+            if name == "search_jobs" and (cutoff := SCORE_FILTER.search(t)) and "score" in cutoff[0].lower():
+                args = {**args, "min_score": score_cutoff(cutoff)}
             if has_live:
-                break
-            return _join([FAIL, *(_card(j, db) for j in jobs)]) if jobs else FAIL
-        obj = _parse(raw)
-        if obj is None or "answer" in obj or obj.get("tool") not in TOOLS:
-            if obj and obj.get("tool"):
-                steps.append({"tool": obj["tool"], "error": "no such tool"})
+                steps.append({"tool": name, "error": "Answer using the posting evidence already provided."})
                 continue
-            ans = _grounded(str((obj or {}).get("answer") or llm.clean(raw)), t, steps, hist, resume_pdf)
-            ans = answer.cite(re.sub(r"(?:[;,]\s*|\s+)(?=• )", "\n", ans).strip(), steps, jobs)   # "• a; • b" → lines
-            warn, src = answer.scam_note(db, t, ans, jobs), answer.sources(steps)
-            if resume_pdf:
-                src = "\n".join(filter(None, (src, "Résumé source · current PDF")))
-            head = "\n\n".join(x for x in (warn and f"<b>{_e(warn)}</b>", _e(ans), _e(src)) if x)
-            return _join([head] + _named(db, ans, live=has_live))
-        name, args = obj["tool"], obj.get("args") or {}
-        if name == "search_jobs" and (cutoff := SCORE_FILTER.search(t)) and "score" in cutoff[0].lower():
-            args = {**args, "min_score": score_cutoff(cutoff)}
+            if TOOLS[name][1] or (name != "job_details" and not (QUESTION.search(t) and not LISTING.search(t))):
+                return _finish(db, ctx, name, args, "")    # "show me / find": the cards are the answer
+            try:
+                res = run_tool(db, ctx, name, args)
+            except Exception as exc:                          # a tool failing never silences the bot
+                log.warning("assistant: %s failed: %r", name, exc)
+                return f"⚠️ {_e(name)} failed: {_e(type(exc).__name__)}. Try the /help commands."
+            steps.append({"tool": name, "args": args, "result": res["data"], "card": res.get("card"),
+                          "show": (res.get("show") or [])[:3]})
         if has_live:
-            steps.append({"tool": name, "error": "Answer using the posting evidence already provided."})
-            continue
-        if TOOLS[name][1] or (name != "job_details" and not (QUESTION.search(t) and not LISTING.search(t))):
-            return _finish(db, ctx, name, args, "")    # "show me / find": the cards are the answer
-        try:
-            res = run_tool(db, ctx, name, args)
-        except Exception as exc:                          # a tool failing never silences the bot
-            log.warning("assistant: %s failed: %r", name, exc)
-            return f"⚠️ {_e(name)} failed: {_e(type(exc).__name__)}. Try the /help commands."
-        steps.append({"tool": name, "args": args, "result": res["data"], "card": res.get("card"),
-                      "show": (res.get("show") or [])[:3]})
-    if has_live:
-        return _join([_e(p["says"]) for p in pages_read if "says" in p] + [_e(answer.sources(steps))])
-    return _join(["I couldn't finish that in 4 steps. Try asking more simply, or use /help."])
+            return _join([_e(p["says"]) for p in pages_read if "says" in p] + [_e(answer.sources(steps))])
+        return _join(["I couldn't finish that in 4 steps. Try asking more simply, or use /help."])
 
 
 def _grounded(ans: str, t: str, steps: list[dict], hist=(), resume_pdf: str = "") -> str:

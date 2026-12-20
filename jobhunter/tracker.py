@@ -15,6 +15,7 @@ Sheets:
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import nullcontext
 import os
 from pathlib import Path
 
@@ -141,30 +142,34 @@ def read_back(db: DB, f: Path) -> int:
     if not f.is_file():
         return 0
     from openpyxl import load_workbook
-    ws = load_workbook(f, read_only=True, data_only=True)["Applications"]
-    rows = ws.iter_rows(values_only=True)
-    head = [_cell(h) for h in next(rows, [])]
-    if "Job id" not in head:
-        return 0
-    idx = head.index("Job id")
-    mine = [(i, h) for i, h in enumerate(head) if h and (h == "Notes" or h not in H + TAIL + OLD)]
-    for _, h in mine:
-        if h != "Notes" and not column_name(db, h):
-            add_column(db, h)
-    snap = {(r[0], r[1]): r[2] for r in db.c.execute("SELECT job_id, column, value FROM sheet_snapshot")}
-    took = 0
-    for row in rows:
-        short = _cell(row[idx]) if idx < len(row) else ""
-        j = db.get(short) if len(short) >= 6 else None
-        if not j:
-            continue
-        for i, h in mine:
-            col = column_name(db, h)
-            new = _cell(row[i]) if i < len(row) else ""
-            if new != snap.get((j["id"], col), ""):
-                set_value(db, j["id"], col, new)
-                took += 1
-    return took
+    wb = load_workbook(f, read_only=True, data_only=True)
+    try:
+        ws = wb["Applications"]
+        rows = ws.iter_rows(values_only=True)
+        head = [_cell(h) for h in next(rows, [])]
+        if "Job id" not in head:
+            raise ValueError("Applications sheet is missing its Job id column")
+        idx = head.index("Job id")
+        mine = [(i, h) for i, h in enumerate(head) if h and (h == "Notes" or h not in H + TAIL + OLD)]
+        for _, h in mine:
+            if h != "Notes" and not column_name(db, h):
+                add_column(db, h)
+        snap = {(r[0], r[1]): r[2] for r in db.c.execute("SELECT job_id, column, value FROM sheet_snapshot")}
+        took = 0
+        for row in rows:
+            short = _cell(row[idx]) if idx < len(row) else ""
+            j = db.get(short) if len(short) >= 6 else None
+            if not j:
+                continue
+            for i, h in mine:
+                col = column_name(db, h)
+                new = _cell(row[i]) if i < len(row) else ""
+                if new != snap.get((j["id"], col), ""):
+                    set_value(db, j["id"], col, new)
+                    took += 1
+        return took
+    finally:
+        wb.close()
 
 
 # Applications sheet: these, then your own columns (Referral, …), then Notes and Job id. Notes + yours are read back.
@@ -264,7 +269,25 @@ def actions(db: DB, R: list[dict]) -> list[tuple]:
     return sorted(out, key=lambda x: x[0] or dt.datetime.max)[:15]
 
 
+def _lock_path(out: Path) -> Path:
+    import hashlib
+    locks = config.data_dir() / "locks"
+    locks.mkdir(exist_ok=True)
+    return locks / (hashlib.sha256(str(out.resolve()).encode()).hexdigest() + ".lock")
+
+
 def write(db: DB | None = None, out: Path | None = None) -> Path:
+    import fcntl
+    out = out or path()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # All services share this workbook; serialize read-back, replacement and snapshot.
+    with _lock_path(out).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with DB() if db is None else nullcontext(db) as store:
+            return _write(store, out)
+
+
+def _write(db: DB, out: Path) -> Path:
     from openpyxl import Workbook
     from openpyxl.chart import BarChart, DoughnutChart, Reference
     from openpyxl.chart.label import DataLabelList
@@ -272,14 +295,11 @@ def write(db: DB | None = None, out: Path | None = None) -> Path:
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter as L
     from openpyxl.worksheet.table import Table, TableStyleInfo
-    db = db or DB()
-    out = out or path()
-    out.parent.mkdir(parents=True, exist_ok=True)
     ensure(db)
     try:
         read_back(db, out)                        # your edits in the file first, so the rewrite keeps them
-    except Exception as exc:                      # an unreadable file never blocks the rewrite
-        print(f"tracker: couldn't read your edits back ({type(exc).__name__}: {exc})")
+    except Exception as exc:                      # preserve the file until its edits can be read
+        raise ValueError("Tracker was not overwritten: existing spreadsheet edits could not be read") from exc
     hidden = {r[0] for r in db.c.execute("SELECT job_id FROM sheet_hidden")}
     R = [r for r in rows(db) if r["full_id"] not in hidden]
     custom = columns(db)
@@ -521,10 +541,14 @@ def preview(out_dir: Path, f: Path | None = None) -> list[Path]:
         if name == "Dashboard":
             shutil.copyfile(f, src)                # first sheet already; charts need the untouched file
         else:
-            wb = load_workbook(f)
-            for other in [s for s in wb.sheetnames if s != name]:
-                del wb[other]
-            wb.save(src)
+            with f.open("rb") as stream:
+                wb = load_workbook(stream)
+            try:
+                for other in [s for s in wb.sheetnames if s != name]:
+                    del wb[other]
+                wb.save(src)
+            finally:
+                wb.close()
         subprocess.run([soffice, "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(src)],
                        capture_output=True, timeout=180)           # PDF first: page 1 at 170 dpi stays readable
         src.unlink(missing_ok=True)

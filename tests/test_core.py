@@ -14,7 +14,8 @@ def setUpModule():
 
 from jobhunter import config  # noqa: E402
 from jobhunter.apply.fields import answer, classify, learn, pick_option  # noqa: E402
-from jobhunter.db import DB, Job, job_id  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job, job_id
 from jobhunter.eligibility import check  # noqa: E402
 from jobhunter.score import is_dream, score, years_required  # noqa: E402
 from jobhunter.sources import pages  # noqa: E402
@@ -133,6 +134,35 @@ class Dedupe(unittest.TestCase):
         self.assertEqual(set(row["sources"]), {"linkedin", "ashby"})
         self.assertIn("ashbyhq", row["url"])           # company link preferred for applying
         self.assertGreater(len(row["description"]), 50)
+
+    def test_database_initialization_failure_closes_connection(self):
+        import sqlite3
+        from unittest.mock import Mock, patch
+        from jobhunter.db import DB as Store
+        connection = Mock()
+        connection.executescript.side_effect = sqlite3.OperationalError("invalid schema")
+        with patch("jobhunter.db.sqlite3.connect", return_value=connection):
+            with self.assertRaises(sqlite3.OperationalError):
+                Store(HOME / "data" / "failed-init.db")
+        connection.close.assert_called_once()
+
+    def test_failed_merge_rolls_back_and_releases_source(self):
+        import sqlite3
+        from unittest.mock import patch
+        target = DB(HOME / "data" / "merge-target.db")
+        source = DB(HOME / "data" / "merge-source.db")
+        job = Job("Data Engineer", "Rollback Example", "Bengaluru")
+        source.upsert(job)
+        source.c.execute("DROP TABLE seen_links")
+        source.c.commit()
+        connection = sqlite3.connect(source.path)
+        with patch("jobhunter.db.sqlite3.connect", return_value=connection):
+            with self.assertRaises(sqlite3.OperationalError):
+                target.merge_from(source.path)
+        self.assertIsNone(target.get(job.id))
+        self.assertFalse(target.c.in_transaction)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connection.execute("SELECT 1")
 
     def test_merge_keeps_advanced_status(self):
         a, b = DB(HOME / "data" / "a.db"), DB(HOME / "data" / "b.db")

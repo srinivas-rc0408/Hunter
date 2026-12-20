@@ -167,10 +167,11 @@ def suggest(q: str, limit: int = 12, online: bool = True) -> list[dict]:
         if hit(c["name"], c.get("aliases", [])):
             add({"name": c["name"], "domain": c.get("domain"), "source": "directory", "hint": c.get("note") or c.get("domain")})
     try:
-        for name, n in DB().c.execute(
-                "SELECT company, COUNT(*) FROM jobs WHERE kind='private' AND LOWER(company) LIKE ? GROUP BY company "
-                "ORDER BY COUNT(*) DESC LIMIT 15", (f"%{q.lower()}%",)):
-            add({"name": name, "source": "your jobs", "hint": f"{n} job(s) already found"})
+        with DB() as db:
+            for name, n in db.c.execute(
+                    "SELECT company, COUNT(*) FROM jobs WHERE kind='private' AND LOWER(company) LIKE ? GROUP BY company "
+                    "ORDER BY COUNT(*) DESC LIMIT 15", (f"%{q.lower()}%",)):
+                add({"name": name, "source": "your jobs", "hint": f"{n} job(s) already found"})
     except Exception as err:
         log.warning("companies: suggestions from your jobs DB failed: %s", err)
     if online and len(out) < limit:
@@ -474,63 +475,63 @@ def listings(info: dict, boards_search: bool = True, today: dt.date | None = Non
         if boards_search:
             rows += _boards_search(info["name"], errors)
     rows = list(rows)
-    db = DB()
-    names = names_of(info["name"])
-    for j in db.query(limit=100000, order="found_at DESC"):
-        if any(same_company(j["company"], n) for n in names):
-            rows.append(ats_more.L(title=j["title"], company=j["company"], location=j["location"], url=j["url"],
-                                   posted=j.get("posted_at") or j["found_at"][:10], job_type=j.get("job_type"),
-                                   remote=j.get("is_remote"), description=j.get("description") or "",
-                                   source=",".join(j.get("sources") or []) or "db", pay_min=j.get("pay_min"),
-                                   pay_max=j.get("pay_max"), currency=j.get("currency"), pay_period=j.get("pay_period"),
-                                   pay_estimate=j.get("pay_estimate"), deadline=j.get("deadline")))
-    merged: dict[str, dict] = {}
-    for r in rows:
-        if not r.get("title"):
-            continue
-        k = job_id(r["company"] or info["name"], r["title"], r.get("location"))
-        if k in merged:
-            m = merged[k]
-            m["sources"] = sorted(set(m["sources"]) | {r["source"]})
-            if r["source"] not in ("linkedin", "naukri", "indeed", "db") and r.get("url"):
-                m["apply_url"] = r.get("apply_url") or r["url"]       # prefer the company's own link
-            m["posted"] = min(x for x in [m.get("posted"), r.get("posted")] if x) if (m.get("posted") or r.get("posted")) else None
-            if len(r.get("description") or "") > len(m.get("description") or ""):
-                m["description"] = r["description"]
-            continue
-        r = dict(r, id=k, sources=[r["source"]])
-        merged[k] = r
-    out = []
-    for r in merged.values():
-        j = score(to_job(r), today)
-        cur = db.get(r["id"])
-        days = (today - dt.date.fromisoformat(r["posted"])).days if r.get("posted") else None
-        out.append(dict(r, score=j.score if j.status != "filtered" else 0, fit=j.status != "filtered",
-                        why=(j.reasons or [""])[0], karnataka=bool(re.search(
-                            "|".join(map(re.escape, config.cfg("search").get("karnataka_places", ["karnataka"]))),
-                            (r.get("location") or "").lower())) or (r.get("remote") and "india" in (r.get("location") or "india").lower()),
-                        status=cur["status"] if cur else None, days_ago=days, hot=days is not None and days <= 1,
-                        description=(r.get("description") or "")[:1500]))
-    out.sort(key=lambda r: (r.get("posted") or "0000"), reverse=True)
-    return {"company": info, "listings": out, "errors": errors, "at": iso(),
-            "counts": {"total": len(out), "karnataka": sum(1 for r in out if r["karnataka"]),
-                       "fit": sum(1 for r in out if r["fit"]), "new_24h": sum(1 for r in out if r["hot"])}}
+    with DB() as db:
+        names = names_of(info["name"])
+        for j in db.query(limit=100000, order="found_at DESC"):
+            if any(same_company(j["company"], n) for n in names):
+                rows.append(ats_more.L(title=j["title"], company=j["company"], location=j["location"], url=j["url"],
+                                       posted=j.get("posted_at") or j["found_at"][:10], job_type=j.get("job_type"),
+                                       remote=j.get("is_remote"), description=j.get("description") or "",
+                                       source=",".join(j.get("sources") or []) or "db", pay_min=j.get("pay_min"),
+                                       pay_max=j.get("pay_max"), currency=j.get("currency"), pay_period=j.get("pay_period"),
+                                       pay_estimate=j.get("pay_estimate"), deadline=j.get("deadline")))
+        merged: dict[str, dict] = {}
+        for r in rows:
+            if not r.get("title"):
+                continue
+            k = job_id(r["company"] or info["name"], r["title"], r.get("location"))
+            if k in merged:
+                m = merged[k]
+                m["sources"] = sorted(set(m["sources"]) | {r["source"]})
+                if r["source"] not in ("linkedin", "naukri", "indeed", "db") and r.get("url"):
+                    m["apply_url"] = r.get("apply_url") or r["url"]       # prefer the company's own link
+                m["posted"] = min(x for x in [m.get("posted"), r.get("posted")] if x) if (m.get("posted") or r.get("posted")) else None
+                if len(r.get("description") or "") > len(m.get("description") or ""):
+                    m["description"] = r["description"]
+                continue
+            r = dict(r, id=k, sources=[r["source"]])
+            merged[k] = r
+        out = []
+        for r in merged.values():
+            j = score(to_job(r), today)
+            cur = db.get(r["id"])
+            days = (today - dt.date.fromisoformat(r["posted"])).days if r.get("posted") else None
+            out.append(dict(r, score=j.score if j.status != "filtered" else 0, fit=j.status != "filtered",
+                            why=(j.reasons or [""])[0], karnataka=bool(re.search(
+                                "|".join(map(re.escape, config.cfg("search").get("karnataka_places", ["karnataka"]))),
+                                (r.get("location") or "").lower())) or (r.get("remote") and "india" in (r.get("location") or "india").lower()),
+                            status=cur["status"] if cur else None, days_ago=days, hot=days is not None and days <= 1,
+                            description=(r.get("description") or "")[:1500]))
+        out.sort(key=lambda r: (r.get("posted") or "0000"), reverse=True)
+        return {"company": info, "listings": out, "errors": errors, "at": iso(),
+                "counts": {"total": len(out), "karnataka": sum(1 for r in out if r["karnataka"]),
+                           "fit": sum(1 for r in out if r["fit"]), "new_24h": sum(1 for r in out if r["hot"])}}
 
 
 def track(listing_rows: list[dict]) -> list[str]:
     """Put chosen listings into the job database (scored) so `hunt apply` / Review Center can use them."""
-    db = DB()
-    ids = []
-    for r in listing_rows:
-        j = score(to_job(r))
-        if j.status == "filtered":           # you chose it yourself: keep it, but say why it's outside your rules
-            j.status, j.reasons = "new", [f"chosen manually ({j.reasons[0] if j.reasons else 'outside filters'})"]
-            j.score = max(j.score, 40)
-        db.upsert(j)
-        db.set_score(j.id, j.score, j.reasons, j.flags, j.dream, "new")
-        db.set_status(j.id, "queued", "picked in company search")
-        ids.append(j.id)
-    return ids
+    with DB() as db:
+        ids = []
+        for r in listing_rows:
+            j = score(to_job(r))
+            if j.status == "filtered":           # you chose it yourself: keep it, but say why it's outside your rules
+                j.status, j.reasons = "new", [f"chosen manually ({j.reasons[0] if j.reasons else 'outside filters'})"]
+                j.score = max(j.score, 40)
+            db.upsert(j)
+            db.set_score(j.id, j.score, j.reasons, j.flags, j.dream, "new")
+            db.set_status(j.id, "queued", "picked in company search")
+            ids.append(j.id)
+        return ids
 
 
 # ── referral & research links (no scraping of people: links you open yourself) ──

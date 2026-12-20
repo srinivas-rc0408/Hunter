@@ -2,6 +2,7 @@
 (skills/hunter-followup's application-check-in template) and a LinkedIn search for the company's recruiters.
 Nothing is ever sent to the company: you copy, edit the [fill: …] parts, and send it yourself."""
 from __future__ import annotations
+from contextlib import nullcontext
 
 import datetime as dt
 import html
@@ -45,10 +46,10 @@ def message(j: dict) -> str:
 
 def suggest(db: DB | None = None, today: dt.date | None = None) -> int:
     """Send each due suggestion once (an event row marks it). Returns how many went out."""
-    db = db or DB()
-    n = 0
-    for j in due(db, today):
-        if telegram(message(j)):
-            db.event(j["id"], "followup_suggested", "telegram")
-            n += 1
-    return n
+    with DB() if db is None else nullcontext(db) as db:
+        n = 0
+        for j in due(db, today):
+            if telegram(message(j)):
+                db.event(j["id"], "followup_suggested", "telegram")
+                n += 1
+        return n

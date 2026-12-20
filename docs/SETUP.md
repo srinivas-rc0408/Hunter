@@ -574,3 +574,8 @@ check out the desired code checkpoint, restore the backup with its `STATE_KEY`,
 then restart services. Verify a backup in a separate `JOBHUNTER_HOME` first; never
 run a restoration test over the active database. Forgotten data may still exist
 in older backups, and restoring one restores its pending replies too.
+
+Tracker rewrites are serialized across local services. If existing spreadsheet
+edits cannot be read, the tracker is left untouched and the update reports an
+error. Keep the Applications sheet and its Job id column intact; repair the
+workbook before retrying.

@@ -8,7 +8,8 @@ from reportlab.pdfgen import canvas
 
 from _home import make_home, use
 from jobhunter import bot, news
-from jobhunter.db import DB, Job
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.util import IST
 
 HOME = make_home()

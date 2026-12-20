@@ -15,7 +15,8 @@ def setUpModule():
 
 
 from jobhunter import companies  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.sources import ats_more  # noqa: E402
 
 FX = ROOT / "tests" / "fixtures" / "ats"

@@ -20,7 +20,8 @@ def setUpModule():
 
 
 from jobhunter import notify, ops, outcomes, pipeline  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.notify import job_card  # noqa: E402
 
 
@@ -79,7 +80,7 @@ class Buttons(unittest.TestCase):
         calls = []
         post = lambda method, **kw: calls.append((method, kw))  # noqa: E731
         cq = {"id": "q1", "data": f"o:applied:{j['id'][:12]}", "message": {"message_id": 7, "chat": {"id": 999}}}
-        with mock.patch.object(outcomes, "DB", lambda: self.db):
+        with mock.patch.object(outcomes, "DB", lambda: DB(self.db.path)):
             outcomes.on_button("api", "42", cq, post)
             self.assertEqual(self.db.get(j["id"])["status"], "new")       # someone else's chat: nothing changes
             self.assertEqual(calls[0][1]["text"], "Not your chat.")
@@ -96,7 +97,7 @@ class Buttons(unittest.TestCase):
         fake = mock.MagicMock(ok=True)
         fake.json.return_value = {"result": {"message_id": 1}}
         with mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "42"}), \
-                mock.patch.object(outcomes, "DB", lambda: self.db), \
+                mock.patch.object(outcomes, "DB", lambda: DB(self.db.path)), \
                 mock.patch("requests.post", lambda url, json=None, **k: sent.append(json) or fake):
             notify.alert_jobs([j])
             from jobhunter import bot

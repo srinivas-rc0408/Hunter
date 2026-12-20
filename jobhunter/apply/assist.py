@@ -114,41 +114,41 @@ def browse(url: str | None = None) -> None:
     except B.BrowserBusy as exc:
         console.print(f"[red]Can't start:[/] {exc}")
         return
-    db = DB()
-    try:
-        pw, ctx = B.launch(headless=False)
-    except B.BrowserBusy as exc:
-        console.print(f"[red]Can't start:[/] {exc}")
-        lock.__exit__()
-        return
-    asked: list = []
-    try:
-        ctx.expose_binding("__jhFill", lambda src: asked.append(src["page"]))
-        ctx.add_init_script(FAB_JS)
-        page = B.work_page(ctx)
-        page.goto(url or START, wait_until="domcontentloaded", timeout=45000)
-        console.print("[bold green]Bot browser open.[/] Go to any job or application form and press "
-                      "[bold]🎯 Fill this form[/] (bottom-left). You check, you press Submit. Close the window when done.")
-        while True:
-            alive = [p for p in ctx.pages if not p.is_closed()]
-            if not alive:
-                break
-            if asked:
-                p = asked.pop(0)
+    with DB() as db:
+        try:
+            pw, ctx = B.launch(headless=False)
+        except B.BrowserBusy as exc:
+            console.print(f"[red]Can't start:[/] {exc}")
+            lock.__exit__()
+            return
+        asked: list = []
+        try:
+            ctx.expose_binding("__jhFill", lambda src: asked.append(src["page"]))
+            ctx.add_init_script(FAB_JS)
+            page = B.work_page(ctx)
+            page.goto(url or START, wait_until="domcontentloaded", timeout=45000)
+            console.print("[bold green]Bot browser open.[/] Go to any job or application form and press "
+                          "[bold]🎯 Fill this form[/] (bottom-left). You check, you press Submit. Close the window when done.")
+            while True:
+                alive = [p for p in ctx.pages if not p.is_closed()]
+                if not alive:
+                    break
+                if asked:
+                    p = asked.pop(0)
+                    try:
+                        assist(db, p)
+                    except Exception as exc:
+                        console.print(f"[red]couldn't fill that page:[/] {type(exc).__name__}: {str(exc)[:160]}")
+                else:
+                    alive[-1].wait_for_timeout(400)
+        except Exception as exc:
+            if "closed" not in str(exc).lower():
+                console.print(f"[yellow]browser stopped: {type(exc).__name__}[/]")
+        finally:
+            for closer in (ctx.close, pw.stop):
                 try:
-                    assist(db, p)
-                except Exception as exc:
-                    console.print(f"[red]couldn't fill that page:[/] {type(exc).__name__}: {str(exc)[:160]}")
-            else:
-                alive[-1].wait_for_timeout(400)
-    except Exception as exc:
-        if "closed" not in str(exc).lower():
-            console.print(f"[yellow]browser stopped: {type(exc).__name__}[/]")
-    finally:
-        for closer in (ctx.close, pw.stop):
-            try:
-                closer()
-            except Exception as err:
-                log.debug("assist: closing the browser: %s", err)
-        lock.__exit__()
-    console.print("Bot browser closed. Everything you sent is in the dashboard: http://localhost:8765")
+                    closer()
+                except Exception as err:
+                    log.debug("assist: closing the browser: %s", err)
+            lock.__exit__()
+        console.print("Bot browser closed. Everything you sent is in the dashboard: http://localhost:8765")

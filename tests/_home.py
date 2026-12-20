@@ -2,7 +2,10 @@
 import os
 import shutil
 import tempfile
+import unittest
 from pathlib import Path
+
+from jobhunter.db import DB as _DB
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -65,3 +68,19 @@ def use(home: Path) -> None:
     os.environ["LLM_PROVIDER"] = "none"
     from jobhunter import config
     config.reload()
+
+
+def test_db(*args, **kwargs):
+    """Use the real store; module cleanup also covers inline and failed-test fixtures."""
+    db = _DB(*args, **kwargs)
+    unittest.addModuleCleanup(db.c.close)
+    return db
+
+
+def load_workbook(path):
+    """Materialize test workbooks while always closing their source stream."""
+    from openpyxl import load_workbook as load
+    with open(path, "rb") as stream:
+        workbook = load(stream)
+    unittest.addModuleCleanup(workbook.close)
+    return workbook

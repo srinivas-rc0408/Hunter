@@ -14,10 +14,11 @@ def setUpModule():
     use(HOME)
 
 
-from openpyxl import load_workbook  # noqa: E402
+from _home import load_workbook  # noqa: E402
 from jobhunter import salary, tracker  # noqa: E402
 from jobhunter.bot import handle  # noqa: E402
-from jobhunter.db import DB, Job  # noqa: E402
+from _home import test_db as DB
+from jobhunter.db import Job
 from jobhunter.notify import job_card  # noqa: E402
 from test_ops import assert_telegram_html  # noqa: E402
 
@@ -49,6 +50,46 @@ class Sheet(unittest.TestCase):
         for p in (out if isinstance(out, list) else [out]):
             assert_telegram_html(self, p)
         return out if isinstance(out, str) else "\n".join(out)
+
+    def test_tracker_lock_is_held_during_write_and_released_after_failure(self):
+        import fcntl
+        lock_path = tracker._lock_path(self.f)
+        def write_under_lock(db, path):
+            with lock_path.open("a") as competing:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise OSError("write failed")
+        with mock.patch.object(tracker, "_write", side_effect=write_under_lock):
+            with self.assertRaises(OSError):
+                tracker.write(self.db, self.f)
+        with lock_path.open("a") as competing:
+            fcntl.flock(competing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertIsNotNone(self.db.get(self.a.id))  # the borrowed connection remains usable
+
+    def test_unreadable_edits_never_overwrite_existing_tracker(self):
+        tracker.write(self.db, self.f)
+        original = self.f.read_bytes()
+        with mock.patch.object(tracker, "read_back", side_effect=OSError("file unavailable")):
+            with self.assertRaisesRegex(ValueError, "not overwritten"):
+                tracker.write(self.db, self.f)
+        self.assertEqual(self.f.read_bytes(), original)
+        self.assertEqual(self.db.get(self.a.id)["status"], "applied")
+
+    def test_read_back_closes_workbook_on_early_return_and_failure(self):
+        for failure in (False, True):
+            workbook = mock.MagicMock()
+            sheet = workbook.__getitem__.return_value
+            sheet.iter_rows.side_effect = ValueError("bad sheet") if failure else None
+            sheet.iter_rows.return_value = iter([("Unrelated header",)])
+            self.f.write_bytes(b"placeholder")
+            with mock.patch("openpyxl.load_workbook", return_value=workbook):
+                if failure:
+                    with self.assertRaises(ValueError):
+                        tracker.read_back(self.db, self.f)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Job id"):
+                        tracker.read_back(self.db, self.f)
+            workbook.close.assert_called_once()
 
     def test_custom_column_value_and_hidden_row_survive_rewrites(self):
         tracker.add_column(self.db, "Referral")

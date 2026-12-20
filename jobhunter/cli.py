@@ -57,56 +57,56 @@ def cmd_list(a):
     from rich.table import Table
 
     from .db import DB
-    db = DB()
-    st = a.status.split(",") if a.status else (None if a.all else ["new", "alerted", "queued", "needs_you"])
-    rows = db.query(status=st, kind=a.kind, min_score=a.min, limit=a.limit)
-    t = Table(show_lines=False, header_style="bold")
-    for c in ("id", "score", "role", "company", "where", "status", "date"):
-        t.add_column(c, overflow="fold", max_width={"role": 44, "company": 24, "where": 22}.get(c))
-    for j in rows:
-        t.add_row(j["id"][:8], str(j["score"]), ("★ " if j["dream"] else "") + ("🏛 " if j["kind"] == "govt" else "") + j["title"],
-                  j["company"], j["location"] or "", j["status"], j.get("deadline") or j.get("posted_at") or j["found_at"][:10])
-    _console().print(t)
-    _console().print(f"[dim]{len(rows)} shown · `hunt show <id>` for details · `hunt apply <id>` to apply[/]")
+    with DB() as db:
+        st = a.status.split(",") if a.status else (None if a.all else ["new", "alerted", "queued", "needs_you"])
+        rows = db.query(status=st, kind=a.kind, min_score=a.min, limit=a.limit)
+        t = Table(show_lines=False, header_style="bold")
+        for c in ("id", "score", "role", "company", "where", "status", "date"):
+            t.add_column(c, overflow="fold", max_width={"role": 44, "company": 24, "where": 22}.get(c))
+        for j in rows:
+            t.add_row(j["id"][:8], str(j["score"]), ("★ " if j["dream"] else "") + ("🏛 " if j["kind"] == "govt" else "") + j["title"],
+                      j["company"], j["location"] or "", j["status"], j.get("deadline") or j.get("posted_at") or j["found_at"][:10])
+        _console().print(t)
+        _console().print(f"[dim]{len(rows)} shown · `hunt show <id>` for details · `hunt apply <id>` to apply[/]")
 
 
 def cmd_show(a):
     from .db import DB
     from .tailor import gap
-    db = DB()
-    j = db.get(a.id)
-    if not j:
-        sys.exit(f"no job {a.id}")
-    c = _console()
-    c.rule(f"{j['title']} · {j['company']}")
-    c.print(f"[bold]{j['location']}[/] · score {j['score']} · {j['status']} · {', '.join(j['sources'])}")
-    c.print(f"apply: {j['url']}")
-    for u in j["urls"][1:]:
-        c.print(f"  also: {u}")
-    if j.get("deadline"):
-        c.print(f"[bold red]last date {j['deadline']}[/]")
-    for r in j["reasons"]:
-        c.print(f"  • {r}")
-    if j["kind"] == "private" and j.get("description"):
-        g = gap(j["description"])
-        c.print(f"\nkeyword match {g['match']}% · have: {', '.join(g['have'][:12])}")
-        if g["missing"]:
-            c.print(f"[yellow]missing (only add if true): {', '.join(g['missing'][:12])}[/]")
-    c.print("\n" + (j.get("description") or "")[: a.chars])
-    for e in db.events(j["id"]):
-        c.print(f"[dim]{e['at']} {e['kind']} {e['detail']}[/]")
+    with DB() as db:
+        j = db.get(a.id)
+        if not j:
+            sys.exit(f"no job {a.id}")
+        c = _console()
+        c.rule(f"{j['title']} · {j['company']}")
+        c.print(f"[bold]{j['location']}[/] · score {j['score']} · {j['status']} · {', '.join(j['sources'])}")
+        c.print(f"apply: {j['url']}")
+        for u in j["urls"][1:]:
+            c.print(f"  also: {u}")
+        if j.get("deadline"):
+            c.print(f"[bold red]last date {j['deadline']}[/]")
+        for r in j["reasons"]:
+            c.print(f"  • {r}")
+        if j["kind"] == "private" and j.get("description"):
+            g = gap(j["description"])
+            c.print(f"\nkeyword match {g['match']}% · have: {', '.join(g['have'][:12])}")
+            if g["missing"]:
+                c.print(f"[yellow]missing (only add if true): {', '.join(g['missing'][:12])}[/]")
+        c.print("\n" + (j.get("description") or "")[: a.chars])
+        for e in db.events(j["id"]):
+            c.print(f"[dim]{e['at']} {e['kind']} {e['detail']}[/]")
 
 
 def cmd_mark(a):
     from .db import DB
-    db = DB()
-    j = db.get(a.id)
-    if not j:
-        sys.exit(f"no job {a.id}")
-    db.set_status(j["id"], a.status, a.note or "manual")
-    if a.note:
-        db.note(j["id"], f"{dt.date.today()}: {a.note}")
-    _console().print(f"{j['title']} · {j['company']} → {a.status}")
+    with DB() as db:
+        j = db.get(a.id)
+        if not j:
+            sys.exit(f"no job {a.id}")
+        db.set_status(j["id"], a.status, a.note or "manual")
+        if a.note:
+            db.note(j["id"], f"{dt.date.today()}: {a.note}")
+        _console().print(f"{j['title']} · {j['company']} → {a.status}")
 
 
 def cmd_dashboard(a):
@@ -143,7 +143,8 @@ def cmd_login(a):
 def cmd_cover(a):
     from .db import DB
     from .tailor import cover
-    j = DB().get(a.id)
+    with DB() as db:
+        j = db.get(a.id)
     if not j:
         sys.exit(f"no job {a.id}")
     text, rep, how = cover(j)
@@ -172,22 +173,22 @@ def cmd_resume(a):
 def cmd_tailor(a):
     from . import resume_pdf
     from .db import DB
-    db = DB()
-    j = db.get(a.id)
-    if not j:
-        sys.exit(f"no job {a.id}")
-    r = resume_pdf.tailor_job(j, use_llm=not a.no_llm)
-    db.event(j["id"], "tailored", json.dumps({k: r[k] for k in ("before", "after", "how", "clean")}))
-    c = _console()
-    c.print(f"[bold]{j['title']} · {j['company']}[/]")
-    c.print(f"ATS (hunter-resume formula): {r['before']} → [bold]{r['after']}[/] · {r['how']} · truth check "
-            f"{'[green]CLEAN[/]' if r['clean'] else '[red]FAILED[/]'}")
-    if r["reword"]:
-        c.print("JD says it differently: " + "; ".join(r["reword"]))
-    if r["missing"]:
-        c.print(f"[yellow]JD asks, your resume doesn't show (add to resume.yaml facts ONLY if true): "
-                f"{', '.join(r['missing'])}[/]")
-    c.print(f"PDF: {r['pdf']}\nmarkdown: {r['md']}")
+    with DB() as db:
+        j = db.get(a.id)
+        if not j:
+            sys.exit(f"no job {a.id}")
+        r = resume_pdf.tailor_job(j, use_llm=not a.no_llm)
+        db.event(j["id"], "tailored", json.dumps({k: r[k] for k in ("before", "after", "how", "clean")}))
+        c = _console()
+        c.print(f"[bold]{j['title']} · {j['company']}[/]")
+        c.print(f"ATS (hunter-resume formula): {r['before']} → [bold]{r['after']}[/] · {r['how']} · truth check "
+                f"{'[green]CLEAN[/]' if r['clean'] else '[red]FAILED[/]'}")
+        if r["reword"]:
+            c.print("JD says it differently: " + "; ".join(r["reword"]))
+        if r["missing"]:
+            c.print(f"[yellow]JD asks, your resume doesn't show (add to resume.yaml facts ONLY if true): "
+                    f"{', '.join(r['missing'])}[/]")
+        c.print(f"PDF: {r['pdf']}\nmarkdown: {r['md']}")
 
 
 def cmd_review(a):
@@ -214,14 +215,14 @@ def cmd_health(a):
         from .db import DB
         from .notify import telegram
         from .ops import tidy
-        db = DB()
-        try:
-            print(f"tidy: {tidy(db)} old screen file(s) deleted, jobs.db vacuumed")
-        except Exception as e:                          # a busy db must not cost the report
-            print(f"tidy skipped: {e}")
-        msg = health.weekly(db)
-        print(msg if not a.send else ("sent" if telegram(msg) else "NOT sent (Telegram not set?)"))
-        return
+        with DB() as db:
+            try:
+                print(f"tidy: {tidy(db)} old screen file(s) deleted, jobs.db vacuumed")
+            except Exception as e:                          # a busy db must not cost the report
+                print(f"tidy skipped: {e}")
+            msg = health.weekly(db)
+            print(msg if not a.send else ("sent" if telegram(msg) else "NOT sent (Telegram not set?)"))
+            return
     c = _console()
     for ok, what, fix in health.checks():
         c.print(f"{'[green]✓[/]' if ok else '[red]✗[/]'} {what}" + ("" if ok else f"\n    fix: [bold]{fix}[/]"))

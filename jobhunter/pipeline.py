@@ -1,9 +1,9 @@
 """One scan: every source → dedupe → score → store → alert."""
 from __future__ import annotations
+from contextlib import ExitStack
 
 import datetime as dt
 import os
-import shutil
 import tempfile
 import threading
 import time
@@ -188,91 +188,88 @@ def alert(db: DB, new_ids: list[str]) -> int:
 
 def run(light: bool = False, notify_on: bool = True, only: set[str] | None = None,
         offline_ats: str | None = None, baseline_new: bool = False, dry: bool = False) -> dict:
-    db = DB()
-    tmp = None
-    if dry:                                   # a throwaway copy: real dedupe and govt baselines, nothing saved or sent
-        tmp = Path(tempfile.mkdtemp(prefix="jh-dry-"))
-        copy = DB(tmp / "jobs.db")
-        db.c.backup(copy.c)
-        db, notify_on = copy, False
-    s = config.cfg("search")
-    errors: list[str] = []
-    want = only or {"boards", "ats", "intern", "pages", "govt"}
-    private: list[Job] = []
-    t0 = dt.datetime.now()
-    end = time.monotonic() + BUDGET
+    with ExitStack() as stack:
+        db = stack.enter_context(DB())
+        if dry:                                   # a throwaway copy: real dedupe and govt baselines, nothing saved or sent
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="jh-dry-")))
+            copy = stack.enter_context(DB(tmp / "jobs.db"))
+            db.c.backup(copy.c)
+            db, notify_on = copy, False
+        s = config.cfg("search")
+        errors: list[str] = []
+        want = only or {"boards", "ats", "intern", "pages", "govt"}
+        private: list[Job] = []
+        t0 = dt.datetime.now()
+        end = time.monotonic() + BUDGET
 
-    covs: dict[str, dict] = {}
+        covs: dict[str, dict] = {}
 
-    def src(name, fn):
-        return _source(name, errors, fn, limit=max(1.0, min(LIMIT, end - time.monotonic())), covs=covs)
+        def src(name, fn):
+            return _source(name, errors, fn, limit=max(1.0, min(LIMIT, end - time.monotonic())), covs=covs)
 
-    def stored(jid):                           # a job we already have keeps its description: no page read
-        row = db.c.execute("SELECT description FROM jobs WHERE id=?", (jid,)).fetchone()
-        return row[0] if row else None
+        def stored(jid):                           # a job we already have keeps its description: no page read
+            row = db.c.execute("SELECT description FROM jobs WHERE id=?", (jid,)).fetchone()
+            return row[0] if row else None
 
-    def at(name):                              # where this source's rotation starts this run
-        return db.state(f"rot:{name}" + (" (light)" if light else ""), 0)
-    extra: list[Job] = []
-    # govt and company boards first, LinkedIn last: a rate-limited board can't eat the others' time
-    if "govt" in want and s.get("govt", {}).get("enabled", True):
-        console.print("[bold]Government radar[/]")
-        extra += src("govt radar", lambda out, cov: out.extend(govt.scan(db, errors, baseline_new=baseline_new)))
-    if "ats" in want and s.get("company_boards", {}).get("enabled", True):
-        console.print("[bold]Company boards[/] (Greenhouse/Lever/Ashby/Workday)")
-        private += src("company boards", lambda out, cov: ats.scan(errors, offline=offline_ats, out=out, db=db,
-                                                                     start=at("company boards"), cov=cov))
-    if "pages" in want:
-        console.print("[bold]Watched career pages[/] (Birla …)")
-        extra += src("career pages", lambda out, cov: out.extend(watch_careers(db, errors)))
-    if "intern" in want and not light:
-        console.print("[bold]Internships + fresher sites[/] (Internshala/Unstop/Wellfound)")
-        for site in intern.enabled():
-            private += src(site, lambda out, cov, site=site: intern.scan(errors, sites=[site], out=out))
-    if "boards" in want:
-        console.print("[bold]Job boards[/] (Indeed, then LinkedIn)")
-        boards.say_skipped()
-        for site in boards.enabled(light):
-            private += src(site, lambda out, cov, site=site: boards.scan(errors, light=light, sites=[site], out=out,
-                                                                  start=at(site), cov=cov, stored=stored))
-    found = len(private)
-    new_ids = save(db, private)
-    for j in extra:
-        found += 1
-        if db.upsert(j):
-            db.set_score(j.id, j.score, j.reasons, j.flags, j.dream)
-            new_ids.append(j.id)
-    coverage = _remember(db, covs, light)
-    if notify_on:
-        tags = [n + (" (light)" if light else "") for n in covs if n != "company boards"]
-        _silence_alerts(db, tags + [f"board {k}" for c in covs.values() for k, _, _ in c.get("marks", [])])
-    console.print("[bold]Coverage[/] " + " · ".join(f"{k} {v}" for k, v in coverage.items()))
-    src = {j.id: j.source or "?" for j in private + extra}
-    news = Counter(src.get(i, "?") for i in new_ids)
-    by_source = {s: {"found": n, "new": news.get(s, 0)} for s, n in Counter(src[j.id] for j in private + extra).most_common()}
+        def at(name):                              # where this source's rotation starts this run
+            return db.state(f"rot:{name}" + (" (light)" if light else ""), 0)
+        extra: list[Job] = []
+        # govt and company boards first, LinkedIn last: a rate-limited board can't eat the others' time
+        if "govt" in want and s.get("govt", {}).get("enabled", True):
+            console.print("[bold]Government radar[/]")
+            extra += src("govt radar", lambda out, cov: out.extend(govt.scan(db, errors, baseline_new=baseline_new)))
+        if "ats" in want and s.get("company_boards", {}).get("enabled", True):
+            console.print("[bold]Company boards[/] (Greenhouse/Lever/Ashby/Workday)")
+            private += src("company boards", lambda out, cov: ats.scan(errors, offline=offline_ats, out=out, db=db,
+                                                                         start=at("company boards"), cov=cov))
+        if "pages" in want:
+            console.print("[bold]Watched career pages[/] (Birla …)")
+            extra += src("career pages", lambda out, cov: out.extend(watch_careers(db, errors)))
+        if "intern" in want and not light:
+            console.print("[bold]Internships + fresher sites[/] (Internshala/Unstop/Wellfound)")
+            for site in intern.enabled():
+                private += src(site, lambda out, cov, site=site: intern.scan(errors, sites=[site], out=out))
+        if "boards" in want:
+            console.print("[bold]Job boards[/] (Indeed, then LinkedIn)")
+            boards.say_skipped()
+            for site in boards.enabled(light):
+                private += src(site, lambda out, cov, site=site: boards.scan(errors, light=light, sites=[site], out=out,
+                                                                      start=at(site), cov=cov, stored=stored))
+        found = len(private)
+        new_ids = save(db, private)
+        for j in extra:
+            found += 1
+            if db.upsert(j):
+                db.set_score(j.id, j.score, j.reasons, j.flags, j.dream)
+                new_ids.append(j.id)
+        coverage = _remember(db, covs, light)
+        if notify_on:
+            tags = [n + (" (light)" if light else "") for n in covs if n != "company boards"]
+            _silence_alerts(db, tags + [f"board {k}" for c in covs.values() for k, _, _ in c.get("marks", [])])
+        console.print("[bold]Coverage[/] " + " · ".join(f"{k} {v}" for k, v in coverage.items()))
+        src = {j.id: j.source or "?" for j in private + extra}
+        news = Counter(src.get(i, "?") for i in new_ids)
+        by_source = {s: {"found": n, "new": news.get(s, 0)} for s, n in Counter(src[j.id] for j in private + extra).most_common()}
 
-    sent = alert(db, new_ids) if notify_on else 0
-    db.log_run("light" if light else "full", found, len(new_ids), sent, errors)
-    secs = (dt.datetime.now() - t0).seconds
-    console.print(f"\n[bold green]Done[/] in {secs}s · found {found} · new {len(new_ids)} · alerted {sent}"
-                  f" · errors {len(errors)}")
-    for e in errors[:12]:
-        console.print(f"  [yellow]·[/] {e}")
-    if tmp:
-        db.c.close()
-        shutil.rmtree(tmp, ignore_errors=True)
-    return {"found": found, "new": len(new_ids), "alerted": sent, "errors": errors, "at": iso(), "dry": dry,
-            "by_source": by_source, "coverage": coverage}
+        sent = alert(db, new_ids) if notify_on else 0
+        db.log_run("light" if light else "full", found, len(new_ids), sent, errors)
+        secs = (dt.datetime.now() - t0).seconds
+        console.print(f"\n[bold green]Done[/] in {secs}s · found {found} · new {len(new_ids)} · alerted {sent}"
+                      f" · errors {len(errors)}")
+        for e in errors[:12]:
+            console.print(f"  [yellow]·[/] {e}")
+        return {"found": found, "new": len(new_ids), "alerted": sent, "errors": errors, "at": iso(), "dry": dry,
+                "by_source": by_source, "coverage": coverage}
 
 
 def digest(send: bool = True) -> str:
-    db = DB()
-    since = (dt.datetime.now() - dt.timedelta(days=1)).isoformat(timespec="seconds")
-    jobs = db.query(status=["new", "alerted", "queued"], kind="private", min_score=40, since=since, limit=25)
-    gov = db.query(kind="govt", since=since, limit=20)
-    stats = {"new today": len(jobs) + len(gov), "applied total": db.count("status='applied'"),
-             "waiting for you": db.count("status='needs_you'"), "interviews": db.count("status='interview'")}
-    body = notify.digest_html(jobs, gov, stats)
-    if send and not notify.email(f"JobHunter: {stats['new today']} new · {stats['waiting for you']} waiting", body):
-        raise SystemExit("Digest email was not sent. Check SMTP settings or use --print.")
-    return body
+    with DB() as db:
+        since = (dt.datetime.now() - dt.timedelta(days=1)).isoformat(timespec="seconds")
+        jobs = db.query(status=["new", "alerted", "queued"], kind="private", min_score=40, since=since, limit=25)
+        gov = db.query(kind="govt", since=since, limit=20)
+        stats = {"new today": len(jobs) + len(gov), "applied total": db.count("status='applied'"),
+                 "waiting for you": db.count("status='needs_you'"), "interviews": db.count("status='interview'")}
+        body = notify.digest_html(jobs, gov, stats)
+        if send and not notify.email(f"JobHunter: {stats['new today']} new · {stats['waiting for you']} waiting", body):
+            raise SystemExit("Digest email was not sent. Check SMTP settings or use --print.")
+        return body

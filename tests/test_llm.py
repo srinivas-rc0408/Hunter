@@ -57,6 +57,7 @@ class Chain(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+        cls.addClassCleanup(cls.srv.server_close)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.srv.server_port}/v1"
 

@@ -54,7 +54,8 @@ class TalkingPoints(unittest.TestCase):
 
 class WhyNoReplies(unittest.TestCase):
     def test_lists_causes_and_one_fix(self):
-        from jobhunter.db import DB, Job
+        from _home import test_db as DB
+        from jobhunter.db import Job
         db, R = DB(), []
         for i in range(20):
             j = Job(title=f"Senior Data Engineer {i}", company=f"C{i}", location="Bengaluru", url=f"https://x.example/{i}",
