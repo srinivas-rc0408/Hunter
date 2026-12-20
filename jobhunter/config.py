@@ -94,7 +94,11 @@ def _profile() -> dict:
 def cfg(name: str) -> dict:
     """cfg('profile') → config/profile.yaml (+ private.yaml) as dict."""
     if name in ("profile", "profile.yaml"):
-        return _profile()
+        from .resume_profile import overlay
+        return overlay("profile", _profile())
+    if name in ("resume", "resume.yaml"):
+        from .resume_profile import overlay
+        return overlay("resume", _load("resume.yaml"))
     return _load(name if name.endswith(".yaml") else name + ".yaml")
 
 

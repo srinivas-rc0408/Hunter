@@ -7,7 +7,7 @@ import re
 import textwrap
 from pathlib import Path
 
-from . import answer, config, llm, morning
+from . import answer, chat_memory, config, llm, morning, news
 from .notify import apply_link, mode_text
 from .prep import _uses
 from .tailor import _live, keywords
@@ -21,6 +21,11 @@ OVERVIEW = re.compile(r"\b(?:tell me about|explain|describe|summari[sz]e|overvie
 PROJECT = re.compile(r"\b(?:projects?(?! (?:manager|management|engineer|coordinator))|portfolio)\b", re.I)
 PRODUCT = re.compile(r"\b(?:job\s*hunter|hunter (?:project|repo|bot))\b|\b(?:this|the) (?:telegram bot|job.search (?:bot|assistant))\b", re.I)
 FOLLOW = re.compile(r"^(?:and\b|what about\b|tell me more\b|go on\b)|\b(?:stack|technolog\w*|architecture|design|built|build|used|tools?|metrics?|results?|limitations?|challenges?|links?|demo|repo|dates?|salary|stipend|deadline|responsibilit\w*|requirements?|eligib\w*)\b", re.I)
+POSTING_TOPIC = re.compile(r"(?:(?:and |what about |what.s |what is |the |any )*)(?:its |the )?"
+                           r"(?:salary|pay|stipend|deadline|location|requirements|responsibilities|"
+                           r"tech stack|duration|experience|interview(?: process)?)[?!. ]*", re.I)
+RESUME_REFERENCE = re.compile(r"\b(?:my (?:latest |updated |new )?(?:résumé|resume|cv|projects|education|"
+                              r"certifications|work experience)|uploaded (?:pdf|résumé|resume))\b", re.I)
 MUTATION = re.compile(r"^(?:please\s+)?(?:skip|mark|queue|apply to|add|remove|put|set|delete|note|watch|dream|undream)\b", re.I)
 DOC = Path(__file__).resolve().parents[1] / "README.md"
 SOURCE = "https://github.com/srinivas-rc0408/Hunter"
@@ -166,7 +171,16 @@ def respond(q, db, state, quoted=()):
     """Return a sourced answer, or None to continue through the existing bot and model tools."""
     if morning.requested(q):
         state.clear()
-        return morning.as_telegram_pages(morning.build(db=db, heartbeat=False))
+        brief = morning.build(db=db, heartbeat=False, include_today=True)
+        headlines = news.catch_up(brief["since"])
+        return news.NewsPages(morning.as_telegram_pages(brief) + headlines,
+                              complete=getattr(headlines, "complete", True))
+    from . import resumes
+    if resumes.MATCH_REQUEST.fullmatch(q):
+        return resumes.matches(db)
+    if resumes.DETAIL_REQUEST.fullmatch(q):
+        state.update(kind="resume")
+        return resumes.details(skills_only=q.rstrip(".!? ").lower().endswith("skills"))
     if not q or q.startswith("/") or MUTATION.search(q) or re.match(r"^(?:find|search for|list) .*\b(?:jobs|roles|openings)\b", q, re.I):
         return None
     projects = _projects()
@@ -255,8 +269,7 @@ def respond(q, db, state, quoted=()):
             f"{i}. <b>{html.escape(p['name'])}</b>\n{html.escape(next(iter(p.get('bullets') or []), ''))}"
             for i, p in enumerate(projects, 1)], "Ask about a project by name or number."])
 
-    short_topic = re.fullmatch(r"(?:(?:and |what about |what.s |what is |the |any )*)(?:its |the )?"
-                               r"(?:salary|pay|stipend|deadline|location|requirements|responsibilities|tech stack|duration)[?!. ]*", q, re.I)
+    short_topic = POSTING_TOPIC.fullmatch(q)
     role_follow = kind == "jobs" and (ref or ordinal is not None or short_topic or employer)
     title = re.fullmatch(r"(?:tell me about|explain|describe|details (?:of|for)) (?:the |an? )?(.+?)(?: (?:role|job|position))?[.!?]*", q, re.I)
     if title and not named and not answer.HEXID.search(q.lower()):
@@ -314,30 +327,62 @@ def respond(q, db, state, quoted=()):
 
 def handle_turn(text, db, chat, progress, quoted, dispatch):
     from . import assistant, bot
-    q = (text or "").strip()
+    original = (text or "").strip()
+    q = chat_memory.ADDRESS.sub("", original, count=1).strip()
+    if not q or (q != original and morning.requested(q)):
+        q = original
+    if chat and (controlled := chat_memory.control(db, chat, q)) is not None:
+        return controlled
     key = "telegram_context:" + chat
     state = db.state(key, {}) if chat else {}
     prior = state.copy()
     direct = not (q.startswith("/") or bot._is_command(q) or assistant.YES.match(q) or assistant.NO.match(q)
                   or assistant.MORE.match(q) or re.match(r"^https?://", q, re.I))
-    if chat and not direct and not (assistant.YES.match(q) or assistant.NO.match(q)):
-        assistant.ensure(db)
-        db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
-        db.c.commit()
-    out = respond(q, db, state, quoted) if direct else None
-    if out is None:
-        # A role reference belongs to the assistant even when phrased as “tell me about …”.
-        if question := state.pop("role_question", None):
-            out = assistant.reply(question, chat, db, progress)
-        elif bot.ABOUT.match(q) and (ROLE.search(q) or answer.HEXID.search(q.lower())):
-            out = assistant.reply(q, chat, db, progress)
+    out = None
+    try:
+        if chat:
+            chat_memory.ensure(db)
+            if not (assistant.YES.match(q) or assistant.NO.match(q)):
+                db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
+                db.c.commit()
+            out = chat_memory.requested_reply(db, chat, q)
+            if out is not None:
+                return out
+        if request := answer.posting_request(db, q):
+            url, question, job = request
+            state.clear()
+            state["posting_url"] = url
+            out = assistant.reply(question, chat, db, progress, posting=(url, job))
+        elif answer.BROWSER_TAB.search(q):
+            return "Paste the job URL from your browser's address bar so I can check that exact posting."
+        elif (url := state.get("posting_url")) and not quoted and not q.startswith("/") and (
+                (answer.topics(q) or answer.LIVE.search(q)) and not answer.HEXID.search(q.lower())
+                and not answer.mentioned(db, q)
+                and (REFERENCE.search(q) or POSTING_TOPIC.fullmatch(q) or re.match(r"^(?:and |what about |how long)", q, re.I))):
+            out = assistant.reply(q, chat, db, progress, posting=(url, answer.linked_job(db, url)))
         else:
-            out = dispatch(q, db, chat, progress)
-    elif chat:
-        assistant.ensure(db)
-        db.c.execute("DELETE FROM chat_pending WHERE chat=?", (chat,))
-        assistant.remember(db, chat, "user", q)
-        assistant.remember(db, chat, "assistant", out if isinstance(out, str) else "\n".join(out))
+            state.pop("posting_url", None)
+        if (out is None and direct and (RESUME_REFERENCE.search(q) or
+                (state.get("kind") == "resume" and FOLLOW.search(q) and not ROLE.search(q)))):
+            from . import resumes
+            if (not (resumes.MATCH_REQUEST.fullmatch(q) or resumes.DETAIL_REQUEST.fullmatch(q))
+                    and (pdf := resumes.active_text())):
+                state.update(kind="resume")
+                request = f"{q} [job {quoted[0]}]" if len(quoted) == 1 and ROLE.search(q) else q
+                out = assistant.reply(request, chat, db, progress, resume_pdf=pdf)
+        if out is None and direct:
+            out = respond(q, db, state, quoted)
+        if out is None:
+            # A role reference belongs to the assistant even when phrased as “tell me about …”.
+            if question := state.pop("role_question", None):
+                out = assistant.reply(question, chat, db, progress)
+            elif bot.ABOUT.match(q) and (ROLE.search(q) or answer.HEXID.search(q.lower())):
+                out = assistant.reply(q, chat, db, progress)
+            else:
+                out = dispatch(q, db, chat, progress)
+    finally:
+        if chat and q:
+            chat_memory.record(db, chat, original, out)
     if chat:
         shown = card_ids(out if isinstance(out, str) else "\n".join(out))
         if shown and q.lower().split("@")[0].lstrip("/") not in ("help", "menu", "start"):

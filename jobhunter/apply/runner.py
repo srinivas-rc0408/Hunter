@@ -163,6 +163,10 @@ def prune_screens(db: DB, days: int = 7) -> int:
 
 
 def _apply(ids, top, min_score, dry, headless, with_cover, approve, submit_now):
+    from ..resume_profile import pending, NOTICE
+    if with_cover and pending():
+        console.print(f"[yellow]Cover letter omitted: {NOTICE}[/]")
+        with_cover = False
     db = DB()
     flows.APPROVED, flows.SUBMIT_NOW = approve, submit_now
     jobs = queue(db, ids, top, min_score)

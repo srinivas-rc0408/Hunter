@@ -88,12 +88,14 @@ Nothing needs an LLM (templates are the fallback), but letters and rewording are
 The bot tries **NVIDIA build → local Ollama → Gemini → Groq → templates**, per request. A bad key,
 a rate limit (HTTP 429), a retired model or a timeout just moves on to the next key, model or provider.
 
-The Telegram chat assistant (type a normal sentence to the bot) uses **NVIDIA only**, never Ollama:
-the fastest model that returns valid JSON, `nvidia/nemotron-3.5-bolt-e4b` (~0.7 s), then 2 NVIDIA
-fallbacks, across all your keys (429 or an 8 s timeout moves to the next key/model; a reply that isn't
-valid JSON moves to the next model). To re-measure after NVIDIA changes its models:
+The Telegram chat assistant uses **NVIDIA**. It starts with `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`
+and falls back to other NVIDIA models when a request fails or a reply fails validation. A rate-limited
+key rests while another key is tried. To re-measure after NVIDIA changes its models, run
 `.venv/bin/python scripts/bench_assistant.py`, then put the line it prints (`ASSISTANT_MODEL=…`) in `.env`.
-If every key and model fails the bot still answers: *AI is busy, try again in a minute (commands like top 5 still work)*.
+The assistant shares a 24-second budget across model discovery and model attempts for each answer.
+Reading a posting or running a search can take additional time. If the model is unavailable, the bot
+reports it and `/search`, `/top` and `/stats` still work. Ask “show roles above 85 score” to filter by
+JobHunter’s tracker score. “Above 85” starts at 86, and “at least 85” includes 85.
 Salary estimates (*how much would a fresher AI engineer get at Zoho?*) read AmbitionBox directly and, if
 `FIRECRAWL_API_KEY` is in `.env`, Glassdoor / Levels.fyi / Naukri search results too. They are always shown as
 estimates and never stored as the posting's pay.
@@ -152,9 +154,11 @@ nano config/private.yaml
 - Check: phone, both pincodes, parents' names, marks 88.8 / 82.5, DOB.
 
 ### C2. Resume facts
-Your internship bullets have no results. Rewrite the 3 `experience` bullets in `config/resume.yaml`
-with things you can prove (what you built, PRs merged, what it changed). Real numbers only.
-Add any extra facts under `facts:`. Then:
+Before importing a PDF, `config/resume.yaml` supplies the structured résumé facts.
+Keep its bullets factual and use only numbers you can prove. After importing a PDF,
+review and approve its proposed facts with `/profile review` and `/profile approve CODE`.
+That approved import takes precedence over the baseline YAML. To correct an imported
+fact, correct your PDF, upload it again, and review the new proposal. Then:
 ```fish
 hunt resume
 xdg-open data/resumes/Srinivas_R_C_Resume.pdf
@@ -168,6 +172,7 @@ hunt resume --use ~/Downloads/Srinivas_RC_Resume.pdf
 ```
 or **send the PDF to your Telegram bot**. It checks the file (real PDF, 1–3 pages, under 5 MB,
 has readable text) and keeps the previous one in `data/resume-history/`.
+Uploads propose profile changes for review; they do not automatically approve extracted facts.
 Companies receive it as `Srinivas_R_C_Resume.pdf`. `hunt resume --show` says which file is used;
 `/resume` in Telegram sends it back to you.
 (Prefer a one-page version re-ordered per job? Set `apply.resume: tailored` in `config/search.yaml`.)
@@ -226,8 +231,10 @@ Telegram bot: send `/stats` to Shotgun650.
 
 ### Telegram while the PC is off
 
-The radar sends job alerts from GitHub. An always-on Linux machine receives
-Telegram messages and calls NVIDIA for interactive replies. Use a dedicated
+The radar scans for jobs and sends alerts from GitHub while your laptop is off.
+Ducky can keep receiving Telegram messages while your phone is offline as long
+as the machine running the bot stays online. For chat while the laptop is off,
+run Ducky on an always-on Linux machine. Use a dedicated
 user with persistent storage, systemd user services, Python 3.12+, Git and
 OpenSSL. The server needs outbound HTTPS and can operate without an inbound
 web port.
@@ -260,6 +267,14 @@ web port.
    `systemctl --user disable --now jobhunter-bot.service`, then run
    `./scripts/install-services.sh --desktop` on the laptop. Keep the
    server's database for its chat history and tracker updates.
+
+If Telegram goes silent, send `/ping` to check the receiver and see which host is answering.
+`/ping` and `/today` also show the publication time of the latest cloud snapshot imported into that
+host's tracker. Ducky flags a snapshot older than three hours. Individual postings can change between scans.
+On that host, `systemctl --user status jobhunter-bot.service` checks the process,
+`journalctl --user -u jobhunter-bot.service -n 50 --no-pager` shows polling and delivery problems,
+and `.venv/bin/hunt bot --check` checks Telegram access and a live NVIDIA reply without consuming
+messages. A laptop configured as `desktop` can handle chat only while it is awake and online.
 
 ## Part F: First live run (15 min)
 
@@ -367,7 +382,41 @@ questions are open. Never asked: captchas, OTPs, essays, and voluntary diversity
 
 ## Daily routine (25–35 min)
 
-**Telegram daily brief.** Send `hi` on its own to see the latest saved jobs. Send a normal question to chat. `/skip_<id>` anything you don't want.
+**Telegram daily brief.** Send `hi` on its own for the tracker and tech and hiring news. It covers today in IST
+and extends back to the last successfully delivered brief when you've been away. The first brief covers the
+past 24 hours. The tracker includes saved openings, application changes, review items and government deadlines.
+
+**News.** Send `news`, `news yesterday` or `news 2026-12-15` (`YYYY-MM-DD`). Each story has a source,
+link and IST timestamp. Hacker News is dated by submission time. TechCrunch, Ars Technica and Lobsters have
+rolling feeds. Hacker News and Google News search provide historical coverage, subject to their indexes.
+The digest selects headlines and flags source failures.
+For catch-ups spanning multiple days, Hacker News queries today separately to keep current stories visible.
+At midnight, a request for today's news reports that the day has just begun.
+Telegram delivery retries short rate-limit waits of up to 60 seconds. A brief advances its delivery
+checkpoint only after all news sources respond successfully and all its pages have been sent.
+If a news source is unavailable, the next greeting retains the previous catch-up window.
+
+**Résumé updates.** Send Ducky a text-based PDF of up to three pages and 5 MB. It reads each page and
+immediately shows saved openings ranked on skills shared by the PDF and listing. Use `/matches` after a scan,
+`resume skills` for recognized skills, or `resume details` to check the extracted text. The PDF is saved on
+the chat host and becomes the application document for applications using the own-résumé setting.
+When you ask a model-backed question about the latest résumé, the extracted PDF text is included in the prompt.
+
+Say `Ducky` to start a conversation, or prefix a request with `Ducky,`. `/skip_<id>` hides jobs you don't want.
+
+Ducky keeps your messages and its replies in the chat host's local database across restarts and time away. It uses recent turns
+and searches older messages for terms in your question. Say “Remember that I prefer remote roles”
+to save an explicit note, “What did I tell you about remote roles?” to quote matching messages,
+“What did you tell me about FastAPI?” to quote Ducky's earlier replies, or “What did I ask you to
+remember?” to review recent notes. Earlier replies describe what Ducky said at the time. Ask Ducky
+to check the posting again for current details. When a reply uses NVIDIA, the prompt includes selected
+chat excerpts. Messages deleted by earlier versions are unavailable.
+
+For a job open in your browser, paste the address-bar URL into Telegram, optionally with a question
+like “What experience does this job require?” The bot checks the shared page and uses that posting
+for follow-up questions such as “What is the salary?” For a tracker card, reply to it with a question
+or include its job ID. Replies label recent page copies and saved tracker details. If a link is gated
+or unavailable, paste the relevant text from the posting.
 
 **Morning at the laptop:**
 ```fish
@@ -479,3 +528,48 @@ Telegram (words work without the slash):
   /dream Zoho  /undream Zoho  /dreams      /company <name>  /watch <name>
   /questions  /answer 1 Yes              send a PDF = new resume · /resume = get it back
 ```
+
+## Ducky recovery and profile controls
+
+After a résumé PDF upload, Ducky proposes structured profile changes and shows a
+diff. Review every page, then use `/profile approve CODE` or `/profile reject`.
+Use `/profile review` to retry extraction or retrieve the pending proposal.
+Extracted factual values must appear in the PDF; this check does not establish
+that the model assigned each value to the correct field, so review still matters.
+An unavailable model leaves the existing approval untouched. A different PDF
+invalidates the approval code. While review is pending, matching can read the PDF,
+old structured résumé facts are withheld, and tailored résumé/cover generation
+requires approval. Approved facts live in private `data/resume-profile.json`.
+Existing PDFs uploaded before this review workflow also require `/profile review`
+and approval before structured tailoring can use their facts.
+Applications using your own PDF can continue while review is pending; optional
+generated cover letters are omitted with a notice until the profile is approved.
+
+`/memory list` shows IDs for the latest 30 user messages. `/memory correct ID text`
+replaces a message; `/memory forget ID` deletes it; `/memory forget all` clears
+this chat. Corrections/deletions also clear saved assistant replies, pending
+replies and conversation context, which could contain the old fact. `/memory
+export` returns the full chat history as JSON across numbered Telegram pages
+(remove the repeated heading and join the payloads in order). These commands
+are not remembered. They do not delete Telegram's copy or existing backups.
+
+Text replies and all their pages are committed to SQLite before delivery. Failed
+pages retry in order with increasing delays (15 seconds to one hour), including
+after restarting the bot. A successful daily brief advances its checkpoint only
+after its final page is delivered. Confirmation buttons retain their original
+action token. `/health` reports the number of queued replies. Delivery is at least
+once: if Telegram accepts a message and the connection fails before confirmation,
+that message can be repeated. Document downloads can be requested again with
+`/resume` or `/sheet`; they are not stored in the text delivery queue.
+
+News fetched by `hi` or `/news` is archived with source URL, publication/submission
+time, first fetch time and latest fetch time. Dated requests combine live sources
+with the local archive, including when a source is down. This builds history from
+the time collection begins; it cannot guarantee complete historical coverage.
+
+Encrypted backups include the SQLite queue, news archive, chat history, reviewed
+profile, résumé versions and PDF history. For recovery, stop writing services,
+check out the desired code checkpoint, restore the backup with its `STATE_KEY`,
+then restart services. Verify a backup in a separate `JOBHUNTER_HOME` first; never
+run a restoration test over the active database. Forgotten data may still exist
+in older backups, and restoring one restores its pending replies too.

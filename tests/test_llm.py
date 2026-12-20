@@ -108,6 +108,16 @@ class Chain(unittest.TestCase):
         self.assertEqual([m for _, m, _ in Fake.log], ["meta/llama-3.3-70b-instruct"])   # unlisted ones skipped
         self.assertEqual(post.call_args.args[-1], 7)
 
+    def test_deadline_caps_timeout_and_stops_model_retries(self):
+        os.environ["NVIDIA_API_KEY"] = "good"
+        provider = {"prov": "nvidia", "models": ["first", "second"]}
+        with unittest.mock.patch.object(self.llm, "_providers", return_value=[provider]), \
+                unittest.mock.patch.object(self.llm.time, "monotonic", side_effect=[100, 101, 104]), \
+                unittest.mock.patch.object(self.llm, "_post", return_value=(408, None)) as post:
+            self.assertIsNone(self.llm.chat("s", "u", timeout=8, deadline=104))
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(post.call_args.args[-1], 3)
+
     def test_nvidia_down_falls_back_to_local_ollama(self):
         os.environ["NVIDIA_API_KEYS"] = "bad"
         self.llm.PRESETS["ollama"] = (self.base, "qwen3:4b")        # "local" Ollama = the fake server, no key

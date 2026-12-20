@@ -8,6 +8,7 @@ import re
 import time
 
 from . import config
+from .chat_memory import NAME
 from .db import DB
 from .notify import apply_link, job_card, pages
 
@@ -18,6 +19,7 @@ COMMAND_MENU = {
     "search": "Search open jobs by role or skill", "show": "Show a job by ID", "company": "Company openings and news",
     "intel": "Company hiring patterns", "govt": "Government notices", "eligible": "Eligible government posts",
     "deadlines": "Upcoming closing dates", "brief": "How to request your daily update", "stats": "Application statistics",
+    "news": "Tech and hiring news for today or a date", "matches": "Jobs matched to your uploaded résumé",
     "outcomes": "Response and interview rates", "review": "Forms waiting for approval", "form": "Inspect a filled form",
     "fix": "Correct a field", "approve": "Approve the reviewed form for submission", "check": "Open a mobile apply card",
     "laptop": "Open a posting on the laptop", "queue": "Put a job in the queue", "skip": "Hide a job by ID",
@@ -26,15 +28,17 @@ COMMAND_MENU = {
     "answer": "Save your answer to a numbered question", "watch": "Watch a company", "dream": "Add a dream company",
     "dreams": "List dream companies", "undream": "Remove a dream company", "ref": "Track referrals",
     "resume": "Get the current résumé", "mail": "View application email updates", "sheet": "Download the tracker",
+    "profile": "Review uploaded résumé facts", "memory": "View, correct, forget or export chat memory",
     "health": "Check system health", "ping": "Check whether the bot is online", "scan": "Start a scan",
 }
 
 
-HELP = """<b>🎯 JobHunter</b> · <b>just type what you want</b>: <i>find ML intern jobs in Bengaluru posted this week</i>,
+HELP = f"""<b>🎯 {NAME} · JobHunter</b> · <b>just type what you want</b>: <i>find ML intern jobs in Bengaluru posted this week</i>,
 <i>what does the Birlasoft job need that I don't have?</i>, <i>mark ab12cd34 as interview</i> (a change waits for your ✅ Confirm tap)
 Commands work too, with or without the slash: <i>top 5</i>, <i>govt karnataka</i>, or just a company name
 
 Try <i>list my projects</i>, <i>explain the JobHunter project</i>, or reply to a job card with <i>which of my projects fits this role?</i>
+Try <i>Remember that I prefer remote roles</i> or <i>What did you tell me about FastAPI?</i> to recall earlier replies.
 
 <b>Jobs</b>
 /today · posted in the last 3 days · <code>today 2</code> next page
@@ -44,7 +48,8 @@ Try <i>list my projects</i>, <i>explain the JobHunter project</i>, or reply to a
 /intel · what a company hires for, from our scans + 90 days of news · <code>intel Birlasoft</code>
 Paste any company or job link (or <i>tell me about Zoho</i>) · a full profile, every fact with its source
 /deadlines · every last date in the next 14 days
-Send <b>hi</b> on its own for your daily update.
+Send <b>hi</b> for today's tracker and news catch-up. Type <code>news</code>, <code>news yesterday</code> or <code>news YYYY-MM-DD</code> (IST).
+Say <b>Ducky</b> or start a question with <i>Ducky,</i> to chat.
 
 <b>Govt</b>
 /govt · open notices, eligible first · <code>govt karnataka</code>, <code>govt central</code>, <code>govt all</code>
@@ -71,7 +76,10 @@ Send <b>hi</b> on its own for your daily update.
 /review · forms waiting for you · /questions · then <code>answer 1 Yes</code>
 /dream · <code>dream Zoho</code> (★ +15, watched) · /dreams · <code>undream Zoho</code>
 /watch · add a company to every scan · <code>watch Bosch</code>
-/resume · the current resume (send a PDF to replace it)
+/resume · current résumé PDF. Send a new PDF for updated job matches.
+/matches · rerun those matches · <code>resume details</code> · <code>resume skills</code>
+/profile review · review uploaded facts · /profile approve CODE · /profile reject
+/memory list · /memory export · /memory forget ID (or all) · /memory correct ID text
 
 <b>System</b>
 /health · every check, ✓/✗ with the exact fix · /scan · scan now · /ping · alive?"""
@@ -156,12 +164,22 @@ def _today(db: DB, page: int = 1) -> str:
     priv = [j for j in jobs if j["kind"] != "govt"]
     gov = [j for j in jobs if j["kind"] == "govt"]
     if not jobs:
-        return "<b>📰 Nothing new in the last 3 days</b>\n/top shows the best open jobs"
+        return f"<b>📰 Nothing new in the tracker in the last 3 days</b>\n{radar_freshness(db)}\n/top shows the best open jobs"
     blocks = [job_card(j, db) for j in priv]
     if gov:
         blocks += [f"<b>🏛 Govt ({len(gov)})</b>"] + [job_card(j, db) for j in gov]
-    head = f"<b>📰 {len(priv)} new in 3 days · {sum(1 for j in priv if j['dream'])} ★</b>"
+    head = f"<b>📰 {len(priv)} new in 3 days · {sum(1 for j in priv if j['dream'])} ★</b>\n{radar_freshness(db)}\n"
     return _paged(head, blocks, "/today", page)
+
+
+def radar_freshness(db: DB) -> str:
+    at = db.state("radar_snapshot_at")
+    if not at:
+        return "Cloud radar snapshot time unavailable."
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    stamp = dt.datetime.fromtimestamp(at, tz=ist)
+    prefix = "⚠️ Radar snapshot is over 3 hours old" if time.time() - at > 3 * 3600 else "Radar snapshot"
+    return f"{prefix} · {stamp:%d %b %Y, %H:%M} IST"
 
 
 def _stats(db: DB) -> str:

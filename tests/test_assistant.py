@@ -63,7 +63,6 @@ class Chat(unittest.TestCase):
     def setUp(self):
         self.db = DB(HOME / "data" / f"chat-{self._testMethodName}.db")
         assistant._LIVE.clear()
-        assistant._MORE.clear()
         self.intern = seed(self.db, "ML Intern", "Acme AI", desc="Machine learning intern: Python, PyTorch")
         seed(self.db, "ML Intern", "Old Co", desc="ML intern", posted=str(dt.date.today() - dt.timedelta(days=20)))
         seed(self.db, "ML Intern", "Pune Co", desc="ML intern", loc="Pune, Maharashtra")
@@ -321,7 +320,7 @@ class Chat(unittest.TestCase):
     def test_all_llms_down_still_answers(self):
         with mock.patch("jobhunter.llm.chat", return_value=None):
             out, _ = self.say("tell me something about my search")
-        self.assertEqual(out, "AI is busy, try again in a minute (commands like top 5 still work)")
+        self.assertIn("/search, /top and /stats still work", out)
 
     def test_chat_asks_nvidia_only_for_valid_json(self):
         with mock.patch("jobhunter.llm.chat", return_value=None) as chat:

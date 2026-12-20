@@ -98,6 +98,10 @@ CITIES = {"blr": "Bengaluru", "bengaluru": "Bengaluru", "bangalore": "Bengaluru"
           "mangaluru": "Mangaluru", "mangalore": "Mangaluru", "karnataka": "Karnataka", "hyderabad": "Hyderabad",
           "chennai": "Chennai", "pune": "Pune", "mumbai": "Mumbai", "delhi": "Delhi", "india": "India", "remote": "Remote"}
 NOUN = r"(?:jobs?|roles?|openings?|positions?|vacanc(?:y|ies)|opportunit(?:y|ies)|posts?|notices?|notifications?)"
+SCORE_FILTER = re.compile(
+    r"\b(?:that (?:are|have) |with )?(?:(?:a |match |tracker )*score (?:of )?)?"
+    r"(?P<op>at or above|above|over|higher than|greater than|at least) (?P<score>\d{1,3})(?!\d|\.\d)"
+    r"(?: (?:(?:match|tracker) )?score\b)?", re.I)
 BOARDS = r"kpsc|kea|kptcl|kpcl|bescom|upsc|ssc|ibps|rrb|isro|drdo|bel|hal|nic"      # a board name alone means govt
 WORDS = ROLE | set(CITIES) | set(BOARDS.split("|")) | {"jobs", "roles", "openings", "positions", "government", "govt", "notices", "closing",
                               "salary", "stipend", "today", "week", "posted", "search", "show", "find", "applied"}
@@ -132,7 +136,7 @@ def _when(n: str) -> tuple[str, int | None]:
     return n, None
 
 
-def _search(n: str) -> tuple[str, dict, str] | None:
+def _search(n: str, min_score: int | None = None) -> tuple[str, dict, str] | None:
     """'find ML intern jobs in Bengaluru posted this week', 'any genai roles at zoho', 'search mlops'."""
     n, days = _when(n)
     where = None
@@ -146,18 +150,26 @@ def _search(n: str) -> tuple[str, dict, str] | None:
     if m := re.search(r" (?:at|with|in) ([a-z][\w&.-]*)$", n):
         company, n = m.group(1), n[:m.start()]
     n = re.sub(r"( for freshers?| for me| available| open)+$", "", n)
-    if m := re.fullmatch(rf"(.+?) (internships?|{NOUN})", n):
+    if min_score is not None and re.fullmatch(NOUN, n):
+        role = ""
+    elif m := re.fullmatch(rf"(.+?) (internships?|{NOUN})", n):
         role = m.group(1) + (" intern" if m.group(2).startswith("internship") and "intern" not in m.group(1) else "")
     elif verb or re.search(r"\binterns?(?:hips?)?$", n):
         role = re.sub(r"\binternships?$", "intern", n)
     else:
         return None
-    if not role or not set(role.split()) & ROLE or not set(role.split()) <= ROLE | {"and", "or", "/", "a", "an"} | set(ALIASES):
+    if role and (not set(role.split()) & ROLE or not set(role.split()) <= ROLE | {"and", "or", "/", "a", "an"} | set(ALIASES)):
         return None
     args: dict = {"query": " ".join([role, company]).strip(), "location": "India" if company and not where else where or "Karnataka"}
     if days:
         args["days"] = days
+    if min_score is not None:
+        args["min_score"] = min_score
     return "search_jobs", args, ""
+
+
+def score_cutoff(match: re.Match) -> int:
+    return int(match["score"]) + (match["op"].lower() not in ("at least", "at or above"))
 
 
 def _govt(n: str) -> tuple[str, dict, str] | None:
@@ -205,6 +217,9 @@ def _more_fast(n: str) -> tuple[str, dict, str] | None:
 
 def _fast(db: DB, t: str) -> tuple[str, dict, str] | None:
     """(tool, args, note) when the intent is obvious; None → the model decides. Same rules for reply() and route()."""
+    if (m := SCORE_FILTER.search(t)) and "score" in m[0].lower() and re.search(rf"\b{NOUN}\b", t, re.I):
+        remaining = t[:m.start()] + " " + t[m.end():]
+        return _search(_norm(remaining), score_cutoff(m))
     if m := SALARY.match(t):                           # "how much would a fresher AI engineer get at Zoho?"
         lvl, role, at = (m.group(1), m.group(2), m.group(3)) if m.group(2) else (m.group(4), m.group(5), m.group(6))
         role = (role + " intern") if (lvl or "").strip().lower() == "intern" and "intern" not in role.lower() else role
@@ -272,3 +287,36 @@ def role_summary(desc: str) -> str:
         part = " ".join(x for x in sents if not re.search(r"\babout (?:us|the company)\b|\bwe are a\b|^about\b", x, re.I))
     part = part[:350]
     return (part.rsplit(" ", 1)[0] + "…") if len(part) == 350 else part or "not in the posting"
+
+
+def t_explain_job(db: DB, ctx: dict, id: str):
+    from .assistant import _brief, _e, find_job
+    from .notify import pay_line
+    from .prep import top_skills
+    from .resumes import active_text, document_skills
+    from .tailor import keywords
+    j = find_job(db, id)
+    if not j:
+        return {"data": f"no job matches {id!r}", "show": [f"No job matches <i>{_e(id)}</i>. Send its 8-letter id from a card."]}
+    desc = " ".join((j.get("description") or "").replace("*", " ").split())
+    pdf = active_text()
+    mine = document_skills(pdf) if pdf else my_skills()
+    asked = list({k.lower(): k for k in keywords(desc, extra=mine if pdf else ())}.values())
+    have = [s for s in asked if any(_same(s, m) for m in mine)]
+    miss = [s for s in asked if s not in have]
+    topics = top_skills(desc, 6) if desc else []
+    sc = j.get("score") or 0
+    verdict = ("strong fit" if sc >= 70 else "good fit" if sc >= 55 else "partial fit" if sc >= 40 else "weak fit")
+    what = role_summary(desc)
+    lines = [f"<b>{_e(j['title'])}</b> · {_e(j['company'])} · /show_{j['id'][:8]}",
+             (f"<b>PDF overlap:</b> {len(have)} of {len(asked)} recognized posting skills" if pdf else
+              f"<b>Fit:</b> {verdict} (score {sc}/100)" + (f": {_e('; '.join((j.get('reasons') or [])[:2]))}" if j.get("reasons") else "")),
+             f"<b>What the role does:</b> {_e(what)}",
+             f"✅ <b>You have:</b> {_e(', '.join(have)) if have else 'no recognized overlap'}",
+             f"❌ <b>{'Undocumented skills' if pdf else 'Missing'}:</b> {_e(', '.join(miss)) if miss else ('none among recognized skills' if asked else 'no skills recognized in the posting')}",
+             f"🎤 <b>Interview topics:</b> {_e(', '.join(topics)) if topics else 'not in the posting'}",
+             f"💰 {_e(pay_line(j))} · 📍 {_e(j.get('location') or 'location not listed')}",
+             f"📱 /check_{j['id'][:8]} · ✅ /applied_{j['id'][:8]} · /skip_{j['id'][:8]}"]
+    return {"data": {**_brief(j), "skills_asked": asked, "you_have": have, "missing": miss,
+                     "fit": f"{len(have)} of {len(asked)} recognized posting skills" if pdf else verdict},
+            "show": ["\n".join(lines)]}

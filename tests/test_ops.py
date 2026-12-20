@@ -71,12 +71,15 @@ class Morning(unittest.TestCase):
         db = DB(HOME / "data" / "delivered.db")
         with mock.patch.object(bot, "DB", return_value=db), mock.patch.object(bot.requests, "post"), \
                 mock.patch.object(morning, "as_telegram_pages", return_value=["one", "two"]), \
-                mock.patch.object(bot, "send", side_effect=[True, False, True, True]) as send:
+                mock.patch.object(bot.news, "catch_up", return_value=["news"]), \
+                mock.patch.object(bot, "send", side_effect=[True, True, False, True, True, True, True]) as send:
             bot._reply("api", "1", "Hi")
             self.assertIsNone(morning.last_sent(db))
+            with db.c:
+                db.c.execute("UPDATE telegram_outbox SET retry_at=0")
             bot._reply("api", "1", "  HI  ")
             self.assertIsNotNone(morning.last_sent(db))
-            self.assertEqual([c.args[2] for c in send.call_args_list], ["one", "two", "one", "two"])
+            self.assertEqual([c.args[2] for c in send.call_args_list], ["one", "two", "news", "news", "one", "two", "news"])
 
     def test_idle_tick_does_not_send_a_daily_update(self):
         from unittest import mock
@@ -96,6 +99,22 @@ class Morning(unittest.TestCase):
 
 
 class Bot(unittest.TestCase):
+    def test_above_score_filters_tracker_rows_without_ai(self):
+        from unittest import mock
+        from jobhunter import assistant, bot
+
+        db = DB(HOME / "data" / "score-chat.db")
+        for score_value in (85, 86):
+            title = f"Python Engineer {score_value}"
+            job = Job(title, "Score Co", "Bengaluru", url=f"https://example.com/jobs/{score_value}")
+            db.upsert(job)
+            db.set_score(job.id, score_value, [], [], False)
+        with mock.patch.object(assistant, "_ask") as ai:
+            out = "\n".join(bot.handle("Give me roles that are above 85 score", db, chat="score-test"))
+        ai.assert_not_called()
+        self.assertIn("Python Engineer 86", out)
+        self.assertNotIn("Python Engineer 85", out)
+
     def test_commands(self):
         from jobhunter.bot import handle
         db = DB(HOME / "data" / "b.db")
@@ -157,14 +176,19 @@ class BotOffline(unittest.TestCase):
                         mock.patch("jobhunter.morning.load_state", return_value={"tg_offset": saved}), \
                         mock.patch("jobhunter.morning.save_state") as save, \
                         mock.patch.object(bot.requests, "get", side_effect=polls) as get, \
-                        mock.patch("concurrent.futures.ThreadPoolExecutor") as pool:
+                        mock.patch.object(bot, "_reply") as reply, \
+                        mock.patch("concurrent.futures.ThreadPoolExecutor"):
+                    events = mock.Mock()
+                    events.attach_mock(reply, "reply")
+                    events.attach_mock(save, "save")
                     with self.assertRaises(KeyboardInterrupt):
                         bot.run()
                 self.assertEqual(configure.call_count, 2)
                 self.assertEqual([c.kwargs["params"]["offset"] for c in get.call_args_list], [0, 13, 0])
-                replies = [c.args[-1] for c in pool.return_value.submit.call_args_list if c.args[0] == bot._reply]
+                replies = [c.args[-1] for c in reply.call_args_list]
                 self.assertEqual(replies, ["/ping"] * (2 if saved == 999 else 1))
                 save.assert_called_with(tg_offset=13, tg_bot="42")
+                self.assertEqual([call[0] for call in events.mock_calls[-2:]], ["reply", "save"])
 
     def test_loop_sends_one_alert_on_recovery(self):
         from unittest import mock
@@ -280,9 +304,18 @@ class BotHTML(unittest.TestCase):
         def post(url, timeout, json):
             calls.append(json)
             return mock.Mock(ok="parse_mode" not in json, status_code=400, text="can't parse entities")
-        with mock.patch.object(bot.requests, "post", post):
+        with mock.patch.object(bot.requests, "post", post), mock.patch.object(bot.time, "sleep"):
             self.assertTrue(bot.send("http://x", "1", "<b>hi</b> &lt;id&gt;"))
         self.assertEqual(calls[1]["text"], "hi <id>")
+
+    def test_send_retries_after_connection_drop(self):
+        from unittest import mock
+        from jobhunter import bot
+
+        with mock.patch.object(bot.requests, "post", side_effect=[bot.requests.ConnectionError(),
+                               mock.Mock(ok=True)]) as post, mock.patch.object(bot.time, "sleep"):
+            self.assertTrue(bot.send("http://x", "1", "<b>hello</b>"))
+            self.assertEqual(post.call_args_list[0], post.call_args_list[1])
 
 
 class LLM(unittest.TestCase):

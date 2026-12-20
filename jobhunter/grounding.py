@@ -43,6 +43,7 @@ def _dates(text: str) -> tuple[set, str]:
 
 def _nums(text: str) -> set[float]:
     out = set()
+    text = re.sub(r"(?<=\d)(?=(?:yrs?|years?|mos?|months?|wks?|weeks?)\b)", " ", text, flags=re.I)
     for m in NUM.finditer(text):
         try:
             v = float(m[1].replace(",", ""))
@@ -86,7 +87,7 @@ def check(reply: str, sources: list[str], skills: bool = True) -> str:
         if i % 2 or not s.strip():
             out.append(s)
             continue
-        d, plain = _dates(s)
+        d, plain = _dates(re.sub(r"\[[0-9a-f]{6,16}\]", "", s, flags=re.I))
         bad = (d - sdates or _nums(plain) - snums or (skills and _skills(s) - sskills)
                or {c for c in _companies(s, caps=skills) if c not in low})
         out.append(None if bad else s)

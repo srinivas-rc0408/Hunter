@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from contextlib import closing
 
 from . import config
 from .cli import _console
@@ -30,17 +31,25 @@ def cmd_sync(a):
         try:
             subprocess.run(["git", "-C", str(home), "fetch", "-q", "origin",
                             "+refs/heads/radar-state:refs/remotes/origin/radar-state"], check=True, timeout=60)
+            revision, stamp = subprocess.check_output(
+                ["git", "-C", str(home), "log", "-1", "--format=%H %ct", "origin/radar-state"],
+                text=True, timeout=20).split()
             with enc.open("wb") as dest:
-                subprocess.run(["git", "-C", str(home), "show", "origin/radar-state:jobs.db.enc"], check=True,
+                subprocess.run(["git", "-C", str(home), "show", f"{revision}:jobs.db.enc"], check=True,
                                stdout=dest, timeout=60)
             subprocess.run(["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-pass", "env:STATE_KEY",
                             "-in", str(enc), "-out", str(tmp)], check=True, timeout=60, capture_output=True,
                            env={**__import__("os").environ, "STATE_KEY": key})
-        except (subprocess.SubprocessError, OSError) as exc:
+        except (subprocess.SubprocessError, OSError, ValueError) as exc:
             if quiet:
                 return
             sys.exit(f"Cloud sync failed ({type(exc).__name__}). Check origin/radar-state and STATE_KEY.")
-        added, updated = DB().merge_from(tmp)
+        db = DB()
+        with closing(db.c), db.c:
+            added, updated = db.merge_from(tmp)
+            db.c.execute("""INSERT INTO state (k, v) VALUES ('radar_snapshot_at', ?)
+                            ON CONFLICT(k) DO UPDATE SET v=excluded.v
+                            WHERE CAST(excluded.v AS INTEGER) > CAST(state.v AS INTEGER)""", (stamp,))
     _console().print(f"synced from cloud radar: +{added} jobs, {updated} status updates")
     _mail_and_sheet(quiet=True)
 

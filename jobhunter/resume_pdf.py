@@ -33,6 +33,9 @@ from .util import norm
 
 # ── data ────────────────────────────────────────────────────────────────────
 def master() -> dict:
+    from .resume_profile import pending, NOTICE
+    if pending():
+        raise ValueError(NOTICE)
     return copy.deepcopy(config.cfg("resume"))
 
 
@@ -108,7 +111,9 @@ def to_markdown(d: dict) -> str:
     L.append("Education")
     for e in p.get("education", []):
         if e.get("level") == "bachelors":
-            L.append(f"{e['institution']}, {e['degree']} in {e['branch']}, {e['start']} to {e['end']}, CGPA {e['cgpa']}/10")
+            L.append(f"{e['institution']}, {e['degree']}" + (f" in {e['branch']}" if e.get('branch') else "")
+                     + (f", {e['start']} to {e['end']}" if e.get('start') and e.get('end') else "")
+                     + (f", CGPA {e['cgpa']}/10" if e.get('cgpa') is not None else ""))
         elif e.get("percent"):
             L.append(f"{e['degree']}, {e.get('institution') or ''}, {e['percent']}%, {e.get('year')}")
     L += ["", "Skills"]
@@ -277,8 +282,10 @@ def _story(d: dict, n_proj: int, n_bul: int, n_cert: int, size: float) -> list:
     head("Education")
     for e in p.get("education", []):
         if e.get("level") == "bachelors":
-            row(f"<b>{_esc(e['degree'])} in {_esc(e['branch'])}</b>, {_esc(e['institution'])} | CGPA: {e['cgpa']}/{e.get('cgpa_scale', 10)}",
-                f"{e['start']} – {e['end']}")
+            row(f"<b>{_esc(e['degree'])}" + (f" in {_esc(e['branch'])}" if e.get('branch') else "")
+                + f"</b>, {_esc(e['institution'])}"
+                + (f" | CGPA: {e['cgpa']}/{e.get('cgpa_scale', 10)}" if e.get('cgpa') is not None else ""),
+                " – ".join(str(e[k]) for k in ('start', 'end') if e.get(k)))
         elif e.get("percent"):
             row(f"{_esc(e['degree'])} | {_esc(e.get('institution') or '')} | {e['percent']}%", str(e.get("year") or ""))
     if d.get("experience"):

@@ -44,9 +44,9 @@ def resume_text() -> str:
                           allow_unicode=True)
 
 
-def keywords(jd: str) -> list[str]:
+def keywords(jd: str, *, extra=()) -> list[str]:
     prof = config.cfg("profile")
-    vocab = {x for g in prof.get("skills", {}).values() for x in (g or [])}
+    vocab = {x for g in prof.get("skills", {}).values() for x in (g or [])} | set(extra)
     vocab |= {"Python", "Java", "C++", "SQL", "PyTorch", "TensorFlow", "Keras", "scikit-learn", "pandas", "NumPy",
               "Docker", "Kubernetes", "AWS", "GCP", "Azure", "FastAPI", "Flask", "Django", "React", "Node.js",
               "LLMs", "RAG", "LangChain", "LlamaIndex", "Hugging Face", "Transformers", "NLP", "Computer Vision",
@@ -56,8 +56,14 @@ def keywords(jd: str) -> list[str]:
               "Generative AI", "Fine-tuning", "LoRA", "Agents", "Power BI", "Tableau", "Excel", "Selenium",
               "Playwright", "Go", "Rust", "Next.js", "GraphQL", "Agile", "Unit testing", "pytest"}
     t = jd.lower()
-    return sorted({k for k in vocab if re.search(rf"(?<![a-z0-9]){re.escape(k.lower())}(?![a-z0-9])", t)},
-                  key=str.lower)
+    return [skill for skill, term, pattern in _skill_patterns(tuple(sorted(vocab, key=str.lower)))
+            if term in t and pattern.search(t)]
+
+
+@lru_cache(maxsize=16)
+def _skill_patterns(vocab: tuple[str, ...]):
+    return tuple((skill, skill.lower(), re.compile(rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9+#])"))
+                 for skill in vocab)
 
 
 def gap(jd: str) -> dict:
@@ -103,24 +109,31 @@ Plain text only."""
 
 
 def template_cover(job: dict) -> str:
+    from .resume_profile import pending, NOTICE
+    if pending():
+        raise ValueError(NOTICE)
     p, r = config.cfg("profile"), resume()
     projs = pick_projects(job.get("description") or "", 2)
     exp = _live(r.get("experience"))
-    lines = [f"Dear {job['company']} hiring team,", "",
-             f"I'm applying for the {job['title']} role. I'm a final-year B.Tech student in Artificial Intelligence "
-             f"and Machine Learning at REVA University, Bengaluru (CGPA {p['education'][0]['cgpa']}/10, graduating "
-             f"{p['education'][0]['end']})."]
+    lines = [f"Dear {job['company']} hiring team,", "", f"I'm applying for the {job['title']} role."]
+    for edu in p.get("education", []):
+        if edu.get("level") == "bachelors":
+            lines += [f"My education: {edu.get('degree', '')} at {edu.get('institution', '')}." ]
+            break
     if exp and exp[0].get("bullets"):
         lines += ["", f"At {exp[0]['company']} I worked as {exp[0]['title']}: {exp[0]['bullets'][0].rstrip('.')}."]
     for pr in projs:
         lines += ["", f"{pr['name']}: {pr['bullets'][0].rstrip('.')}."]
-    lines += ["", "I can start immediately. Could we set up a short call to discuss the role?", "",
-              f"Regards,\n{p['name']}\n{p['phone']} · {p['email']}\n{p['links'].get('github', '')}"]
+    lines += ["", "Could we set up a short call to discuss the role?", "",
+              f"Regards,\n{p.get('name', '')}\n{p.get('phone', '')} · {p.get('email', '')}\n{p.get('links', {}).get('github', '')}"]
     return "\n".join(lines)
 
 
 def cover(job: dict) -> tuple[str, dict, str]:
     """(letter, verifier report, how) where how ∈ {'llm', 'template'}."""
+    from .resume_profile import pending, NOTICE
+    if pending():
+        raise ValueError(NOTICE)
     p = config.cfg("profile")
     if llm.available():
         facts = resume_text()

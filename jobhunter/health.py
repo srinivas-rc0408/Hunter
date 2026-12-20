@@ -95,6 +95,17 @@ def checks(live: bool = True) -> list[tuple[bool, str, str]]:
                  "hunt resume --use FILE.pdf, or send the PDF to the Telegram bot"))
     rows.append((bool(env("TELEGRAM_BOT_TOKEN") and env("TELEGRAM_CHAT_ID")), "Telegram alerts",
                  "set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env"))
+    from .db import DB
+    from .resume_profile import pending, NOTICE
+    rows.append((not pending(), "résumé profile review", NOTICE))
+    db = DB()
+    try:
+        queued = db.c.execute("SELECT name FROM sqlite_master WHERE name='telegram_outbox'").fetchone()
+        count = db.c.execute("SELECT count(*) FROM telegram_outbox").fetchone()[0] if queued else 0
+        rows.append((not count, f"Telegram replies awaiting delivery: {count}",
+                     "Retries run automatically while the bot is online; check the bot service and Telegram connection."))
+    finally:
+        db.c.close()
     mail = bool(env("SMTP_USER") and env("SMTP_PASS"))
     rows.append((True, "email digest: " + ("on" if mail else "off (optional: Telegram already gets everything)"), ""))
     rows.append((llm.available(), "AI helper (optional: templates are used without it)", "hunt llm --test"))

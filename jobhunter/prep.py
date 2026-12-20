@@ -52,6 +52,9 @@ def pack(j: dict) -> str:
     skills = top_skills(j.get("description") or "")
     best = pick_projects(j.get("description") or j["title"], n=2)
     L = [f"🎤 <b>Interview prep · {e(j['title'][:70])} · {e(j['company'])}</b>"]
+    from .resume_profile import pending, NOTICE
+    if pending():
+        L.append(e(NOTICE))
     does = _what_they_do(j["company"])
     L.append(f"🏢 {e(does)}" if does else f"🏢 what they do: not found, read their site (/company {e(j['company'])})")
     L.append("🧰 <b>Top skills in the JD:</b> " + (e(", ".join(skills)) if skills else "none recognised: read the JD"))

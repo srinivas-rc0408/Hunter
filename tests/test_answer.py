@@ -170,7 +170,7 @@ class Scam(Base):
 
 
 class Page(Base):
-    def test_a_deadline_question_reads_the_jobs_own_page_once_a_day(self):
+    def test_a_deadline_question_uses_a_recent_copy_of_the_jobs_own_page(self):
         jid = seed(self.db, "Data Science Internship", "Zenotalent", deadline="2026-12-28",
                    url="https://unstop.example/zeno")["id"][:8]
         html = "<html><body><nav>menu</nav><main><h1>Data Science Internship</h1><ul><li>Apply by 30 Dec 2026</li></ul>" + \
@@ -184,9 +184,82 @@ class Page(Base):
         self.assertIn("30 Dec 2026", out)
         self.assertIn("Checked on the job's page today: https://unstop.example/zeno", out)
         self.assertIn(f"[{jid}]", out)
-        self.assertEqual(get.call_count, 1)                            # the second question used the 24 h cache
+        self.assertEqual(get.call_count, 1)
         render.assert_not_called()                                     # plain HTML: no browser
         self.assertIn("30 Dec 2026", out2)
+        self.assertIn("Recent copy of the job page", out2)
+
+    def test_shared_browser_link_uses_the_exact_role_and_refreshes_for_followups(self):
+        link = "https://careers.example/jobs/platform-123"
+        job = seed(self.db, "Platform Engineering Intern", "Central Labs", url=link,
+                   desc="Saved stipend ₹90,000 per month.", pay_min=90000, currency="INR", pay_period="month")
+        seed(self.db, "Platform Engineering Intern", "Central Labs", url="https://careers.example/jobs/platform-456")
+        m = Model("The live stipend is ₹18,000 per month.")
+        live = {"url": link, "text": "Platform Engineering Intern\nStipend ₹18,000 per month."}
+        with mock.patch("jobhunter.answer.page", return_value=live) as page:
+            out = self.say("What does this job pay? " + link + "?utm_source=desktop", m)
+            self.assertIn("₹18,000", out)
+            self.assertNotIn("90,000", out)
+            self.assertNotIn("90,000", m.calls[0][0])
+            self.assertIn(f"/check_{job['id'][:8]}", out)
+            self.say("What is the salary?", m)
+            self.assertEqual(page.call_count, 2)
+            self.assertEqual(page.call_args.kwargs["ttl"], 0)
+        self.assertIn("Paste the job URL", self.say("Check my current browser tab", m))
+
+    def test_closed_or_redirected_link_does_not_answer_from_the_tracker(self):
+        job = seed(self.db, "Analytics Intern", "Atlas Example", url="https://careers.example/jobs/analytics")
+        link = job["url"]
+        r = mock.MagicMock(status_code=200, url="https://careers.example/careers", text="<main>List of openings</main>")
+        m = Model("The job is open.")
+        with mock.patch("jobhunter.answer.page", REAL_PAGE), mock.patch("requests.get", return_value=r):
+            out = self.say(f"Is this job still open? {link}", m)
+        self.assertIn("redirected away", out)
+        self.assertIn("couldn't verify", out)
+        self.assertFalse(m.calls)
+        r.url = link
+        r.text = "<main>This job is no longer accepting applications.</main>"
+        with mock.patch("requests.get", return_value=r):
+            self.assertIn("applications are closed", REAL_PAGE(self.db, link)["error"])
+
+    def test_reads_structured_fields_from_a_short_public_posting(self):
+        link = "https://careers.example/jobs/data"
+        schema = {"@type": "JobPosting", "title": "Data Intern", "url": link,
+                  "hiringOrganization": {"name": "Atlas"}, "validThrough": "2026-12-31",
+                  "baseSalary": {"currency": "INR", "value": {"value": 18000, "unitText": "MONTH"}}}
+        html = f'<main>Data Intern</main><script type="application/ld+json">{json.dumps(schema)}</script>'
+        with mock.patch("requests.get", return_value=mock.MagicMock(status_code=200, url=link, text=html)), \
+                mock.patch("jobhunter.companies._render") as browser:
+            out = REAL_PAGE(self.db, link)
+        self.assertIn("2026-12-31", out["text"])
+        self.assertIn("₹18,000/month", out["text"])
+        browser.assert_not_called()
+
+    def test_an_explicit_live_experience_range_is_read_without_the_model(self):
+        link = "https://careers.example/jobs/systems"
+        posting = {"url": link, "text": "Systems Engineer\nExp: 3-15yrs\nHybrid in Bengaluru."}
+        with mock.patch("jobhunter.answer.page", return_value=posting):
+            model = mock.Mock(side_effect=AssertionError("explicit posting fields need no model"))
+            out = self.say(f"What experience range is listed for this job? {link}", model)
+            mode = self.say("Is it hybrid?", model)
+        self.assertIn("3–15 years", out)
+        self.assertIn(link, out)
+        self.assertIn("work mode as hybrid", mode)
+        self.assertIn(link, mode)
+        self.assertIsNone(answer.stated_experience("Exp: 3–15yrs\nExperience required: 2 years",
+                                                    "What experience range is listed?"))
+        self.assertIsNone(answer.stated_work_mode("Remote work is not available.", "Is it remote?"))
+        self.assertIsNone(answer.stated_work_mode("Work mode: hybrid or onsite.", "Is it hybrid?"))
+
+    def test_a_public_board_reference_cannot_erase_a_supported_answer(self):
+        link = "https://careers.example/jobs/8212060"
+        with mock.patch("jobhunter.answer.page", return_value={
+            "url": link, "text": "Systems Engineer\nLocation: Bengaluru (Hybrid mode)\nBuild production services."
+        }):
+            out = self.say(f"Where is this job? {link}", Model("Bengaluru (Hybrid mode) [8212060]."))
+        self.assertIn("Bengaluru (Hybrid mode)", out)
+        self.assertNotIn("[8212060]", out)
+        self.assertIn(link, out)
 
     def test_markdown_keeps_headings_and_lists_and_a_js_shell_gets_the_browser(self):
         md = answer._markdown("<body><header>x</header><main><h2>Pay</h2><ul><li>₹25,000 a month</li></ul></main></body>")
@@ -226,7 +299,7 @@ class Confirm(Base):
         calls, sent = [], []
         post = lambda method, **kw: calls.append((method, kw))  # noqa: E731
         cq = lambda data, chat=42: {"id": "q", "data": data, "message": {"message_id": 9, "chat": {"id": chat}}}  # noqa: E731
-        with mock.patch.object(outcomes, "DB", lambda: self.db), mock.patch("jobhunter.bot.send", lambda a, c, t: sent.append(t)):
+        with mock.patch.object(outcomes, "DB", lambda: self.db), mock.patch("jobhunter.bot.send", lambda a, c, t, markup=None: sent.append(t) or True):
             outcomes.on_button("api", "42", cq(yes, chat=7), post)          # another chat: refused
             self.assertEqual(self.db.get(jid)["status"], "new")
             outcomes.on_button("api", "42", cq("c:yes:1"), post)            # a stamp that isn't the waiting change

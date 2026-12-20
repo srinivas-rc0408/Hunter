@@ -45,9 +45,16 @@ def make_home() -> Path:
 
 def write_pdf(path: Path) -> Path:
     from reportlab.pdfgen import canvas
+    from jobhunter import config, resume_profile
+    import json
+    profile = config.cfg("profile")
+    approved = json.loads(json.dumps({"resume": config.cfg("resume"),
+        "profile": {key: profile[key] for key in resume_profile.SCHEMA["profile"] if key in profile}}, default=str))
     c = canvas.Canvas(str(path))
     c.drawString(72, 760, "Test resume")
     c.save()
+    if path == config.path("config", "resume.pdf"):
+        resume_profile.write({"approved": approved, "approved_sha": resume_profile.fingerprint()})
     return path
 
 

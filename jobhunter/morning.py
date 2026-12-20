@@ -20,7 +20,7 @@ import subprocess
 from . import config
 from .db import DB
 from .notify import job_card, pages
-from .util import now
+from .util import iso, now, parse_iso
 
 DAILY_GOAL = 10
 
@@ -87,16 +87,26 @@ def next_event(today: dt.date) -> str | None:
     return f"{d:%d %b} ({(d - today).days} d): {ev}"
 
 
-def build(db: DB | None = None, today: dt.date | None = None, heartbeat: bool = True) -> dict:
+def build(db: DB | None = None, today: dt.date | None = None, heartbeat: bool = True,
+          *, include_today: bool = False) -> dict:
     db = db or DB()
-    today = today or now().date()
+    at = now()
+    today = today or at.date()
     st = load_state()
     since = (last_sent(db) or st.get("last_brief")
-             or (now() - dt.timedelta(days=1)).isoformat(timespec="seconds"))
-    new = db.query(status=["new", "alerted", "queued"], kind="private", min_score=50, since=since, limit=60)
-    new.sort(key=lambda j: (not j["dream"], -j["score"]))
-    best = [] if new else db.query(status=["new", "alerted", "queued"], kind="private", min_score=50, limit=5)
-    open_q = db.count("kind='private' AND status IN ('new','alerted','queued') AND score >= 50")
+             or iso(at - dt.timedelta(days=1)))
+    if include_today:
+        since = iso(min(parse_iso(since) or at, dt.datetime.combine(today, dt.time.min, at.tzinfo)))
+    open_jobs = [job for job in db.query(status=["new", "alerted", "queued"], kind="private",
+                 min_score=50, limit=-1, order="dream DESC, score DESC, found_at DESC")
+                 if not job.get("deadline") or job["deadline"] >= today.isoformat()]
+    recent = [job for job in open_jobs if job["found_at"] >= since]
+    new, new_count = recent[:8], len(recent)
+    best = [] if new else open_jobs[:5]
+    open_q = len(open_jobs)
+    changes = db.c.execute(
+        "SELECT kind, COUNT(*) FROM events WHERE at >= ? AND kind IN "
+        "('applied','interview','offer','rejected','filled') GROUP BY kind", (since,)).fetchall()
     waiting = db.query(status=["needs_you"], limit=50)
     soon = []
     for j in db.query(kind="govt", limit=500):
@@ -118,7 +128,8 @@ def build(db: DB | None = None, today: dt.date | None = None, heartbeat: bool = 
     hb = cloud_heartbeat() if heartbeat else ("", None)
     from .apply.questions import pending
     qs = pending()
-    return {"date": today.isoformat(), "since": since, "new": new, "best": best, "open": open_q, "waiting": waiting,
+    return {"date": today.isoformat(), "since": since, "new": new, "new_count": new_count, "best": best,
+            "open": open_q, "waiting": waiting, "changes": changes, "include_today": include_today,
             "govt_soon": soon, "govt_top": govt_top, "applied_today": applied_today, "goal": DAILY_GOAL,
             "interviews": db.query(status=["interview"], limit=20), "heartbeat": hb,
             "gate": gate_countdown(today), "next_event": next_event(today), "questions": qs}
@@ -131,11 +142,17 @@ def as_telegram_pages(b: dict) -> list[str]:
     top = []
     if b["heartbeat"][0]:
         top.append(("☁ " if (b["heartbeat"][1] or 99) <= 1.5 else "⚠️ ") + e(b["heartbeat"][0]))
-    top.append(f"<b>★ New since last brief: {len(b['new'])}</b> (open queue {b['open']})"
+    window = f"Since {start:%d %b %H:%M} IST" if b.get("include_today") and (start := parse_iso(b["since"])) else "Since last brief"
+    new_count = b.get("new_count", len(b["new"]))
+    top.append(f"<b>★ {window} · {new_count} new open matches</b> (open queue {b['open']})"
                + ("" if b["new"] or not b.get("best") else "\nnothing new: your best open jobs (more: /top 20)"))
+    if b.get("changes"):
+        labels = {"applied": "applications", "interview": "interviews", "offer": "offers",
+                  "rejected": "rejections", "filled": "forms filled"}
+        top.append("Tracker activity · " + " · ".join(f"{count} {labels[kind]}" for kind, count in b["changes"]))
     blocks = ["\n".join(top)] + [job_card(j) for j in (b["new"] or b.get("best") or [])[:8]]
-    if len(b["new"]) > 8:
-        blocks.append(f"… and {len(b['new']) - 8} more: /top 20")
+    if new_count > 8:
+        blocks.append(f"… and {new_count - 8} more matching jobs saved. Browse /top 20.")
     if b["waiting"]:
         blocks.append(f"<b>✋ Waiting for your approval: {len(b['waiting'])}</b> (Review Center: localhost:8765)\n"
                       + "\n".join(f"• {e(j['title'])} · {e(j['company'])}" for j in b["waiting"][:5]))

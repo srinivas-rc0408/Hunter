@@ -74,12 +74,17 @@ class Tailoring(unittest.TestCase):
 class ReviewCenter(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from jobhunter import resume_profile
         write_pdf(HOME / "config" / "resume.pdf")
+        approved = resume_profile.read()["approved"]
+        (HOME / "data" / resume_profile.FILE).unlink()
         from jobhunter import review
         from jobhunter.apply.runner import apply
         cls.basic = seed("Machine Learning Engineer Intern", "Sarvam AI", "basic_ats", "Python FastAPI LLMs RAG", True)
         cls.hard = seed("Data Scientist", "Acme Analytics", "needs_you", "SQL Python freshers pandas")
         apply(ids=[cls.hard.id], headless=True)              # queue mode → needs_you, recorded
+        assert not (HOME / "data" / "covers" / f"{cls.hard.id}.txt").exists()
+        resume_profile.write({"approved": approved, "approved_sha": resume_profile.fingerprint()})
         apply(ids=[cls.basic.id], dry=True, headless=True)   # preview, recorded
         cls.port = 8791
         threading.Thread(target=review.serve, kwargs={"port": cls.port}, daemon=True).start()

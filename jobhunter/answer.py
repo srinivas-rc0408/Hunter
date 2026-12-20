@@ -3,7 +3,7 @@
 mentioned(): the jobs a question is about ("the Artha Labs ML job", "2a56ee6e", "Uniphore vs CommerceIQ"), found in code
 before the model runs, so a fast model can't answer "not in the posting" without having seen the posting.
 passages(): the parts of a long posting that answer the question (the stack is often in the last paragraph).
-page(): the job's own page re-read for deadline / pay / eligibility questions, 24 h cache, a browser only when the page
+page(): the job's own page re-read for deadline / pay / eligibility questions, short cache, a browser only when the page
 needs JavaScript. cite(): the job ids an answer names must be ones the tools returned; the cards are exactly those.
 scam_note(): any answer about applying to a job flagged scam? starts with the warning, whatever the model said.
 """
@@ -15,6 +15,7 @@ import re
 import textwrap
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qsl, urlsplit
 
 from .companies import _main_name, cname
 from .db import DB
@@ -29,14 +30,18 @@ TOPICS = {   # what the question asks → words a posting uses for it
     "deadline": (r"deadline|last date|closes?|closing|due|apply by|till", "deadline last date apply by closing closes date till"),
     "pay": (r"salary|stipend|pays?|ctc|lpa|package|compensation|earn", "stipend salary ctc ₹ lpa pay compensation per month inr lakh"),
     "eligibility": (r"eligib\w*|qualif\w*|degree|cgpa|gpa|age|batch|graduat\w*|experience|years|meet|require\w*",
-                    "eligib qualif degree cgpa gpa graduat batch experience years age b.tech b.e master bachelor require"),
+                    "eligib qualif degree cgpa gpa graduat batch exp experience years yrs age b.tech b.e master bachelor require"),
     "stack": (r"stack|tech|tools?|technolog\w*|frameworks?|librar\w*|languages?|skills?",
               "stack python tools technolog framework librar language skills pytorch tensorflow sql react java"),
     "duration": (r"how long|duration|months?|weeks?|tenure", "duration months weeks month"),
-    "place": (r"remote|hybrid|onsite|on-site|office|location|wfh|relocat\w*", "remote hybrid onsite office location work from home relocat"),
+    "place": (r"remote|hybrid|onsite|on-site|office|location|wfh|relocat\w*|work mode", "remote hybrid onsite office location work from home relocat"),
     "process": (r"interview|process|rounds?|selection|assessment", "interview process round selection assessment test"),
 }
 VERIFY = ("deadline", "pay", "eligibility")             # questions whose answer is re-checked on the job's own page
+LIVE = re.compile(r"\b(?:currently|still open|still hiring|still available|live page|live posting|latest|refresh|recheck|"
+                  r"check (?:the )?(?:link|posting|listing|page)|current (?:browser|page|posting|listing)|"
+                  r"(?:job|posting|listing) (?:open|active|closed|expired)|browser tab)\b", re.I)
+BROWSER_TAB = re.compile(r"\b(?:current (?:browser|tab)|(?:my|this|open) browser tab|in my browser)\b", re.I)
 GENERIC = {"ai", "data", "digital", "smart", "global", "new", "next", "first", "open", "applied", "in", "of", "for",
            "and", "my", "one", "job", "jobs", "role", "the", "big", "cloud", "tech", "info", "best", "top", "hr"}
 JOBISH = re.compile(r"\b(?:job|role|intern|internship|posting|position|opening|post|recruitment|vacanc\w*|company)\b", re.I)
@@ -47,6 +52,66 @@ HEXID = re.compile(r"(?<![0-9a-z])[0-9a-f]{8,12}(?![0-9a-z])")
 
 def topics(t: str) -> list[str]:
     return [k for k, (rx, _) in TOPICS.items() if re.search(rf"\b(?:{rx})\b", t, re.I)]
+
+
+def _url_key(url: str) -> tuple:
+    from .linkinfo import _linkedin_job_id
+
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return ()
+    host = (u.hostname or "").removeprefix("www.")
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        if jid := _linkedin_job_id(u):
+            return "linkedin.com", jid
+    query = tuple(sorted((k, v) for k, v in parse_qsl(u.query)
+                         if not (k.lower().startswith("utm_") or k.lower() in {"gclid", "fbclid", "gh_src"})))
+    return host, u.path.rstrip("/"), query
+
+
+def linked_job(db: DB, url: str) -> dict | None:
+    """Match the posting URL or a saved alternate URL without dropping job-id query parameters."""
+    if not (key := _url_key(url)):
+        return None
+    matches = []
+    for jid, primary, alts in db.c.execute("SELECT id, url, urls FROM jobs WHERE url<>'' OR urls<>'[]'"):
+        for candidate in [primary, *((json.loads(alts) or []) if alts else [])]:
+            if candidate and _url_key(candidate) == key:
+                matches.append(jid)
+                break
+    return db.get(matches[0]) if len(matches) == 1 else None
+
+
+def posting_url(job: dict) -> str | None:
+    for url in [job.get("url"), *(job.get("urls") or [])]:
+        if isinstance(url, str) and url.startswith(("https://", "http://")):
+            return url
+    return None
+
+
+def posting_request(db: DB, message: str) -> tuple[str, str, dict | None] | None:
+    """A shared posting link, optionally with a question. Leave company homepages to company research."""
+    from .linkinfo import is_url, _norm
+
+    href = re.search(r"https?://[^\s<>]+", message, re.I)
+    if not href and not is_url(message):
+        return None
+    url = _norm(href[0] if href else message)
+    question = (message[:href.start()] + " " + message[href.end():]).strip(" \t\n:–—-") if href else ""
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return None
+    if not u.hostname or u.username or u.password:
+        return None
+    job = linked_job(db, url)
+    if job or LIVE.search(question) or re.search(r"\b(?:job|role|posting|stipend|salary)\b", question, re.I) or re.search(
+            r"/(?:jobs/(?:view/|[^/?#]+)|job/[^/?#]+|jobposting/|careers/[^/?#]+|positions/[^/?#]+|"
+            r"opportunities/[^/?#]+|internships/[^/?#]+)|[?&](?:currentJobId|jobId|gh_jid)=", url, re.I) or (
+            (u.hostname or "").endswith(("lever.co", "ashbyhq.com", "myworkdayjobs.com")) and u.path.count("/") >= 2):
+        return url, question or "Summarize this job posting", job
+    return None
 
 
 def _words(s: str) -> set[str]:
@@ -115,6 +180,42 @@ def stated_duration(job: dict, question: str) -> str | None:
     return None
 
 
+def stated_experience(text: str, question: str) -> str | None:
+    """Use an explicit experience label when the question asks for a number or range."""
+    if not re.search(r"\b(?:experience range|how many years.{0,40}(?:experience|required|needed)|years of experience)\b",
+                     question, re.I):
+        return None
+    if re.search(r"\b(?:and|or|compare|interview|internship count)\b", question, re.I):
+        return None
+    years = {re.sub(r"\s*[-–—]\s*", "–", m) for m in re.findall(
+        r"\bexp(?:erience)?(?: range| required)?\s*[:–-]\s*"
+        r"(\d+(?:\s*[-–—]\s*\d+|\+)?)\s*(?:yrs?\.?|years?)\b", text, re.I)}
+    return years.pop() if len(years) == 1 else None
+
+
+def stated_work_mode(text: str, question: str) -> str | None:
+    mode = r"remote|hybrid|on[- ]?site|in[- ]office"
+    if not re.search(rf"\b(?:{mode}|work (?:mode|arrangement)|wfh)\b", question, re.I):
+        return None
+    if re.search(r"\b(?:and|or|compare|why)\b", question, re.I):
+        return None
+    candidates = []
+    for line in text.splitlines():
+        line = line.strip(" \t-*#")
+        if label := re.match(r"(?:work (?:mode|arrangement)|(?:work )?location)\s*:\s*(.+)", line, re.I):
+            candidates.append(label[1])
+        elif re.fullmatch(rf"(?:{mode})(?: mode| in [\w ,.-]+)?[.!]?", line, re.I):
+            candidates.append(line)
+    if any(re.search(r"\b(?:no|not|only if|subject to)\b", line, re.I) for line in candidates):
+        return None
+    modes = {m.lower().replace("-", "").replace(" ", "") for line in candidates
+             for m in re.findall(rf"\b({mode})\b", line, re.I)}
+    if len(modes) == 1:
+        value = modes.pop()
+        return "in-office" if value == "inoffice" else value
+    return None
+
+
 def passages(text: str, question: str, budget: int = 2500) -> str:
     """The posting whole when it fits; else its opening plus the sentences that answer the question, in order."""
     text = (text or "").strip()
@@ -148,10 +249,14 @@ def passages(text: str, question: str, budget: int = 2500) -> str:
 
 
 # ── the job's own page ─────────────────────────────────────────────────────
-NEEDS_JS = re.compile(r"enable javascript|requires javascript|you need to enable|please turn on javascript|<noscript>", re.I)
+NEEDS_JS = re.compile(r"enable javascript|requires javascript|you need to enable|please turn on javascript", re.I)
+UNREADABLE = re.compile(r"\b(?:just a moment|access denied|verify (?:you are|that you.re) human|"
+                        r"sign in to (?:continue|view)|page not found|job not found)\b", re.I)
+CLOSED = re.compile(r"\b(?:no longer accepting applications|(?:this|the) (?:job|posting) "
+                    r"(?:is no longer available|has been (?:closed|removed|filled)))\b", re.I)
 
 
-def _markdown(html: str) -> str:
+def _markdown(html: str, url: str = "") -> str:
     """Main text as Markdown, headings and lists kept; menus, scripts and footers dropped."""
     from bs4 import BeautifulSoup
     from markdownify import markdownify
@@ -160,45 +265,75 @@ def _markdown(html: str) -> str:
         tag.decompose()
     main = soup.find("main") or soup.find("article") or soup.find(attrs={"role": "main"}) or soup.body or soup
     md = markdownify(str(main), heading_style="ATX", bullets="-", strip=["a", "img"])
-    return re.sub(r"\n{3,}", "\n\n", md).strip()
+    text = re.sub(r"\n{3,}", "\n\n", md).strip()
+    if url:
+        from .notify import pay_text
+        from .sources.ats_more import parse_jsonld
+
+        try:
+            postings = parse_jsonld(html, url)
+        except (AttributeError, TypeError, ValueError):
+            postings = []
+        matches = [j for j in postings if j.get("title") and _url_key(j["url"]) == _url_key(url)]
+        if len(matches) == 1:
+            job = matches[0]
+            label = " · ".join(v for k in ("title", "company", "location") if (v := job.get(k)))
+            data = [label, pay_text(job), job.get("description")]
+            text = "\n\n".join(v for v in [*(x for x in data if x), text] if v)
+    return text
 
 
 def _ensure(db: DB) -> None:
     db.c.execute("CREATE TABLE IF NOT EXISTS page_cache (url TEXT PRIMARY KEY, at REAL, text TEXT, how TEXT)")
 
 
-def page(db: DB, url: str, timeout: float = 10, ttl: float = 86400) -> dict:
-    """{"url", "text", "how": "page"|"browser", "at"} or {"url", "error"}; a fresh copy is read once a day at most."""
+def page(db: DB, url: str, timeout: float = 10, ttl: float = 600) -> dict:
+    """Read public posting text. A cached result reports when it was fetched."""
     _ensure(db)
-    if row := db.c.execute("SELECT at, text, how FROM page_cache WHERE url=? AND at > ?", (url, time.time() - ttl)).fetchone():
-        return {"url": url, "text": row[1], "how": row[2], "at": row[0]}
+    if ttl and (row := db.c.execute("SELECT at, text, how FROM page_cache WHERE url=? AND at > ?",
+                                   (url, time.time() - ttl)).fetchone()):
+        return {"url": url, "text": row[1], "how": row[2], "at": row[0], "cached": True}
     import requests
     from .companies import _render
+    key = _url_key(url)
+    public = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{key[1]}" if key[:1] == ("linkedin.com",) and len(key) == 2 else url
     html, how = "", "page"
     try:
-        r = requests.get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/130 Safari/537.36"})
+        r = requests.get(public, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/130 Safari/537.36"})
         if r.status_code >= 400:
             return {"url": url, "error": f"the page answered {r.status_code}"}
+        target = r.url if isinstance(r.url, str) and r.url else public
+        path = urlsplit(target).path.rstrip("/")
+        if _url_key(url) != _url_key(target) and (
+                path.lower() in ("", "/jobs", "/careers", "/search") or
+                re.search(r"/(?:login|signin|sign-in|authwall)(?:/|$)", path, re.I)):
+            return {"url": url, "error": "the link redirected away from the posting"}
         html = r.text
     except requests.RequestException as exc:
         return {"url": url, "error": f"couldn't open it ({type(exc).__name__})"}
-    text = _markdown(html)
-    if len(text) < 400 or NEEDS_JS.search(html[:20000]) and len(text) < 1500:   # an app shell: render it
-        html, how = _render(url), "browser"
-        text = _markdown(html) if html else ""
-    if len(text) < 200:
+    text = _markdown(html, target)
+    if UNREADABLE.search(text[:450]):
+        return {"url": url, "error": "the page shows a login, access check or unavailable posting"}
+    if len(text) < 35 or NEEDS_JS.search(html[:20000]) and len(text) < 150:   # an app shell: render it
+        html, how = _render(public), "browser"
+        text = _markdown(html, target) if html else ""
+    if CLOSED.search(text[:600]):
+        return {"url": url, "error": "the page says the posting or applications are closed"}
+    if UNREADABLE.search(text[:450]):
+        return {"url": url, "error": "the browser shows a login, access check or unavailable posting"}
+    if len(text) < 35:
         return {"url": url, "error": "the page had no readable text"}
     db.c.execute("INSERT OR REPLACE INTO page_cache VALUES (?,?,?,?)", (url, time.time(), text[:60000], how))
     db.c.commit()
     return {"url": url, "text": text, "how": how, "at": time.time()}
 
 
-def pages(db: DB, urls: list[str]) -> list[dict]:
+def pages(db: DB, urls: list[str], *, refresh: bool = False) -> list[dict]:
     """Up to 3 pages at once, 10 s each (the browser fallback has its own 30 s)."""
     def read(url):
         worker_db = DB(db.path)
         try:
-            return page(worker_db, url)
+            return page(worker_db, url, ttl=0) if refresh else page(worker_db, url)
         finally:
             worker_db.c.close()
 
@@ -207,29 +342,50 @@ def pages(db: DB, urls: list[str]) -> list[dict]:
 
 
 # ── steps the model sees before it answers ─────────────────────────────────
-def prefetch(db: DB, ctx: dict, t: str, details, link) -> tuple[list[dict], list[dict]]:
+def prefetch(db: DB, ctx: dict, t: str, details, link, *, posting=None) -> tuple[list[dict], list[dict]]:
     """(jobs named, tool steps): each named job's details (the parts that answer t) and, for deadline / pay /
     eligibility questions, what its own page says now."""
-    jobs = mentioned(db, t)
-    steps = [{"tool": "job_details", "args": {"id": j["id"][:8]}, "result": details(db, ctx, j["id"])["data"]} for j in jobs]
-    want = [k for k in topics(t) if k in VERIFY]
-    urls = [(j, u) for j in jobs if want and (u := link(j))]
+    fresh = bool(posting or LIVE.search(t))
+    jobs = ([posting[1]] if posting[1] else []) if posting else mentioned(db, t)
+    steps = []
+    urls = [(posting[1], posting[0])] if posting else [
+        (j, u) for j in jobs if (fresh or any(k in VERIFY for k in topics(t))) and (u := link(j))]
+    verified = set()
     if urls:
         ctx["progress"]("🔎 checking the job's own page…")
-        for (j, u), p in zip(urls, pages(db, [u for _, u in urls])):
-            res = {"id": j["id"][:8], "url": u, "says": passages(p["text"], t, 1500)} if "text" in p else \
-                  {"id": j["id"][:8], "url": u, "error": p["error"]}
+        for (j, u), p in zip(urls, pages(db, [u for _, u in urls], refresh=fresh)):
+            res = {"url": u}
+            if j:
+                res.update(id=j["id"][:8], title=j["title"], company=j["company"])
+            if j and "text" in p and (title := _words(j["title"]) - GENERIC):
+                common = title & _words(p["text"])
+                if len(common) * 2 < len(title):
+                    p = {"error": "the page didn't match the saved job title"}
+            if "text" in p:
+                res.update(says=passages(p["text"], t, 2500).replace(" … ", "\n…\n"), cached=p.get("cached", False))
+                if j:
+                    verified.add(j["id"])
+            else:
+                res["error"] = p["error"]
             steps.append({"tool": "job_page", "args": {"url": u}, "result": res})
+    for j in jobs:
+        if j["id"] not in verified:
+            steps.append({"tool": "job_details", "args": {"id": j["id"][:8]}, "result": details(db, ctx, j["id"])["data"]})
     return jobs, steps
 
 
 def cite(ans: str, steps: list[dict], jobs: list[dict]) -> str:
     """Only ids the tools returned survive; an answer about exactly one job that names none gets that job's id."""
-    seen = set(HEXID.findall(json.dumps([s.get("result") for s in steps], default=str).lower()))
-    ok = {i[:8] for i in seen}
+    ok = set()
+    for step in steps:
+        data = step.get("result")
+        for row in data if isinstance(data, list) else [data]:
+            if isinstance(row, dict) and HEXID.fullmatch(str(row.get("id", ""))):
+                ok.add(row["id"][:8].lower())
 
     def keep(m):
         return m.group(0) if m.group(0)[:8] in ok else ""
+    ans = re.sub(r"\[([0-9a-f]{6,16})\]", lambda m: m[0] if m[1].lower()[:8] in ok else "", ans, flags=re.I)
     ans = re.sub(r"\s*\[\s*\]", "", HEXID.sub(keep, ans)).strip()
     named = {i[:8] for i in HEXID.findall(ans.lower())}
     if not named and len(jobs) == 1 and not re.fullmatch(r"\W*not (?:found|in the posting)\W*", ans, re.I):
@@ -253,9 +409,19 @@ def scam_note(db: DB, t: str, ans: str, jobs: list[dict]) -> str:
 
 
 def sources(steps: list[dict]) -> str:
-    """'Checked: <url> (today)' for every job page the answer used."""
-    read = [s["result"]["url"] for s in steps if s.get("tool") == "job_page" and "says" in s.get("result", {})]
-    return ("Checked on the job's page today: " + " · ".join(read)) if read else ""
+    lines = []
+    for step in steps:
+        if step["tool"] != "job_page":
+            continue
+        result = step["result"]
+        if "error" in result:
+            lines.append(f"Live check unavailable ({result['error']}): {result['url']}")
+        else:
+            label = "Recent copy of the job page" if result.get("cached") else "Checked on the job's page today"
+            lines.append(f"{label}: {result['url']}")
+    if any(s["tool"] == "job_details" for s in steps):
+        lines.append("Saved posting details are from the tracker.")
+    return "\n".join(lines)
 
 
 # ── tools the model can call ───────────────────────────────────────────────

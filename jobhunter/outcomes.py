@@ -46,11 +46,12 @@ def keyboard(job: dict, extra: tuple[str, ...] = ()) -> dict | None:
     return {"inline_keyboard": [[{"text": LABEL[s], "callback_data": f"o:{s}:{job['id'][:12]}"} for s in nxt]]}
 
 
-def buttons_for(text: str, db: DB | None = None) -> dict | None:
+def buttons_for(text: str, db: DB | None = None, *, chat: str = "") -> dict | None:
     """A message with exactly one job card gets that job's outcome buttons; a list of cards gets none.
     A change waiting for you ("I'll mark … Tap ✅ Confirm") gets Confirm / Cancel, tied to that change."""
     if "Tap ✅ Confirm" in (text or ""):
-        row = (db or DB()).c.execute("SELECT at FROM chat_pending ORDER BY at DESC LIMIT 1").fetchone()
+        row = (db or DB()).c.execute("SELECT at FROM chat_pending WHERE (?='' OR chat=?) ORDER BY at DESC LIMIT 1",
+                                     (chat, chat)).fetchone()
         return {"inline_keyboard": [[{"text": "✅ Confirm", "callback_data": f"c:yes:{row[0]}"},
                                      {"text": "✗ Cancel", "callback_data": f"c:no:{row[0]}"}]]} if row else None
     ids = set(CARD_ID.findall(text or ""))
@@ -102,7 +103,7 @@ def on_button(api: str, chat: str, cq: dict, post=None) -> None:
 
 def _confirm(api: str, chat: str, db: DB, cq: dict, post) -> None:
     """Confirm / Cancel under "I'll …": runs (or drops) exactly that change, never a newer one."""
-    from . import assistant
+    from . import assistant, chat_memory, delivery
     from .bot import send
     m = re.fullmatch(r"c:(yes|no):(\d+(?:\.\d+)?)", cq.get("data") or "")
     row = db.c.execute("SELECT at FROM chat_pending WHERE chat=?", (str(chat),)).fetchone()
@@ -111,10 +112,12 @@ def _confirm(api: str, chat: str, db: DB, cq: dict, post) -> None:
     if not m or not row or str(row[0]) != m[2]:
         post("answerCallbackQuery", callback_query_id=cq.get("id"), text="That change is no longer waiting: ask again.")
         return
-    out = assistant.reply("yes" if m[1] == "yes" else "no", str(chat), db)
+    choice = m[1]
+    out = assistant.reply(choice, str(chat), db)
+    chat_memory.record(db, str(chat), choice, out)
+    delivery.enqueue(db, chat, [out] if isinstance(out, str) else out)
     post("answerCallbackQuery", callback_query_id=cq.get("id"), text="Done" if m[1] == "yes" else "Cancelled")
-    for x in [out] if isinstance(out, str) else out:
-        send(api, chat, x)
+    delivery.drain(db, chat, lambda page, markup: send(api, chat, page, markup))
 
 
 # ── no reply: ghosted? ─────────────────────────────────────────────────────

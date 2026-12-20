@@ -142,9 +142,9 @@ def _usable(prov: str) -> list[str]:
 
 
 # ── models ─────────────────────────────────────────────────────────────────
-def _get_models(base: str, key: str | None) -> tuple[int, list[str] | None]:
+def _get_models(base: str, key: str | None, timeout: float = 8) -> tuple[int, list[str] | None]:
     try:
-        r = requests.get(base.rstrip("/") + "/models", timeout=8,
+        r = requests.get(base.rstrip("/") + "/models", timeout=timeout,
                          headers={"Authorization": f"Bearer {key}"} if key else {})
         if r.status_code >= 400:
             return r.status_code, None
@@ -181,7 +181,7 @@ def pick_model(prov: str, wanted: str, ids: list[str]) -> str:
     return r[0] if r else wanted
 
 
-def _resolve(prov: str) -> dict | None:
+def _resolve(prov: str, deadline: float | None = None) -> dict | None:
     """Base URL, model order and keys of a provider, or None if it can't be used now."""
     base, model = PRESETS.get(prov, PRESETS["ollama"])
     pinned = (env("LLM_PROVIDER", "auto") or "auto").lower() == prov
@@ -192,7 +192,10 @@ def _resolve(prov: str) -> dict | None:
         return None
     ids, good = None, []
     for k in (ks or [None]):
-        code, ids = _get_models(base, k)
+        remaining = 8 if deadline is None else deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        code, ids = _get_models(base, k, min(8, remaining))
         if ids is not None:
             good.append(k)
             break
@@ -221,7 +224,7 @@ def chain() -> list[str]:
     return list(CHAIN) if prov == "auto" else [prov]
 
 
-def _providers(only=None) -> list[dict]:
+def _providers(only=None, deadline: float | None = None) -> list[dict]:
     """only: providers to use (the chat assistant passes ("nvidia",), so Ollama is never even probed)."""
     providers = []
     for p in chain():
@@ -229,7 +232,7 @@ def _providers(only=None) -> list[dict]:
             continue
         expiry, provider = _PICKED.get(p, (0, None))
         if time.monotonic() >= expiry:
-            provider = _resolve(p)
+            provider = _resolve(p, deadline)
             _PICKED[p] = (time.monotonic() + (3600 if provider else 60), provider)
         if provider:
             providers.append(provider)
@@ -305,11 +308,14 @@ LAST: dict = {}   # provider/model/key that answered last (shown by `hunt llm --
 
 def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900,
          models: list[str] | None = None, timeout: float | None = None, provs=None,
-         valid=None) -> str | None:
+         valid=None, deadline: float | None = None) -> str | None:
     """Reply text, or None if every key, model and provider failed.
     models: cloud models to try first, in order (the assistant's fastest valid-JSON picks); timeout: per cloud call;
-    provs: only these providers; valid(text) -> bool: a reply that fails it counts as a failure (next model)."""
-    providers = _providers(provs)
+    provs: only these providers; valid(text) -> bool: a reply that fails it counts as a failure (next model).
+    deadline: optional monotonic time after which no further request starts."""
+    if deadline is not None and time.monotonic() >= deadline:
+        return None
+    providers = _providers(provs, deadline)
     for p in providers:
         prov = p["prov"]
         order = p["models"]
@@ -324,8 +330,13 @@ def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900
                 break                                   # every key dead or resting: next provider
             next_model = False
             for k in ks:
-                code, text = _post(p, model, k, system, user, temperature, max_tokens,
-                                   timeout if prov != "ollama" else None)
+                call_timeout = timeout if prov != "ollama" else None
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return None
+                    call_timeout = min(call_timeout or TIMEOUT.get(prov, 120), remaining)
+                code, text = _post(p, model, k, system, user, temperature, max_tokens, call_timeout)
                 if code == 200 and text and valid and not valid(text):
                     code = 0                            # answered, but not what was asked for: next model
                 if code == 200 and text:

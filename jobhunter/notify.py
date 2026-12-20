@@ -435,3 +435,14 @@ def govt_open(jobs: list[dict], today: date | None = None, scope: str = "all", e
     rank = {"eligibility:eligible": 0, "eligibility:check": 1, "eligibility:ineligible": 2}
     out.sort(key=lambda j: (min((rank[x] for x in j.get("flags") or [] if x in rank), default=1), j.get("deadline") or "9999"))
     return out
+
+
+def telegram_retry_after(response) -> int | None:
+    """Honor Telegram's short flood-control waits within a bounded retry loop."""
+    try:
+        delay = response.json().get('parameters', {}).get('retry_after')
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(delay, int) and not isinstance(delay, bool) and 1 <= delay <= 60:
+        return delay
+    return None

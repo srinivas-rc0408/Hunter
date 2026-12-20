@@ -17,7 +17,7 @@ import time
 
 import requests
 
-from . import config, morning
+from . import config, morning, news
 from .util import iso
 from .config import env
 from .notify import job_card
@@ -29,14 +29,14 @@ STATUS_CMDS = {"skip": "skipped", "applied": "applied", "interview": "interview"
 
 KNOWN = {"start", "help", "menu", "brief", "top", "today", "new", "govt", "deadlines", "eligible", "search", "health", "review", "stats", "show", "scan", "company", "watch", "intel",
          "questions", "answer", "ping", "form", "fix", "approve", "check", "laptop", "dream", "undream", "dreams", "resume", "mail", "sheet",
-         "ref", "outcomes", *STATUS_CMDS}
+         "ref", "outcomes", "news", "matches", "profile", "memory", *STATUS_CMDS}
 
 from .bot_views import (  # noqa: E402,F401  (re-exported: other modules and tests use bot.<name>)
     HELP, _e, mobile_apply, _line, _paged, _today, _stats, _deadlines, _PICK, _COMPANY_PAGES, _clock_ist,
-    _choices, _company_cmd, _fact, _company_report, _ref, offline_note)
+    _choices, _company_cmd, _fact, _company_report, _ref, offline_note, NAME, radar_freshness)
 
 
-ABOUT = re.compile(r"^(?:tell me about|about|profile of|research) (?:the company )?(.{2,60}?)\W*$", re.I)
+ABOUT = re.compile(r"^(?:tell me about|about|profile of|research) (?P<company>the company )?(?P<topic>.{2,60}?)\W*$", re.I)
 _LINKS: dict[str, tuple[float, list[str]]] = {}         # company key → (when, messages): a pasted link is cached 24 h
 
 
@@ -44,7 +44,7 @@ def _link_report(t: str, db: DB, progress=None) -> str | list[str]:
     """A pasted link or "tell me about <company>": our DB first (fast), then the live profile, every fact sourced."""
     from . import companies, intel, linkinfo
     m = ABOUT.match(t)
-    ident = ({"name": m.group(1), "read": True, "why": "", "facts": [], "domain": None} if m
+    ident = ({"name": m["topic"], "read": True, "why": "", "facts": [], "domain": None} if m
              else linkinfo.identify(t, companies._get, db))
     if not ident["name"]:
         return f"⚠ {_e(ident['why'])}.\nSend the company name instead: <i>tell me about &lt;company&gt;</i>"
@@ -102,7 +102,7 @@ def _is_command(t: str) -> bool:
     w, rest = word.lower(), rest.strip()
     if w not in KNOWN:
         return False
-    if not rest or re.fullmatch(r"[0-9a-f]{6,16}|\d{1,3}(?:\s+\d{1,3})?", rest):
+    if not rest or w in ("news", "profile", "memory") or re.fullmatch(r"[0-9a-f]{6,16}|\d{1,3}(?:\s+\d{1,3})?", rest):
         return True
     if w == "answer" and re.match(r"^\d+\s+\S", rest):
         return True
@@ -136,8 +136,9 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
     if t and not t.startswith("/") and (assistant.YES.match(t) or assistant.NO.match(t) or assistant.MORE.match(t)):
         return assistant.reply(t, chat, db, progress)  # "yes" confirms a change: never a company called Yes…
     from . import linkinfo
-    if t and not t.startswith("/") and (linkinfo.is_url(t) or ABOUT.match(t)):
-        return _link_report(t, db, progress)            # a pasted link, or "tell me about Zoho"
+    company = ABOUT.match(t)
+    if linkinfo.is_url(t) or (company and (company["company"] or _choices(company["topic"], online=False))):
+        return _link_report(t, db, progress)
     if t and not t.startswith("/") and _is_command(t):
         t = "/" + t                                    # "help", "top 5", "stats" work without the slash
     elif t and not t.startswith("/") and len(t.split()) <= 3 and len(t) >= 3 and _choices(t, online=False):
@@ -151,6 +152,14 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
     jid = inline_id or (arg.split()[0] if arg else "")
     if cmd in ("start", "help", "menu"):
         return HELP
+    if cmd == "news":
+        return news.command(arg)
+    if cmd == "profile":
+        from .resume_profile import command
+        return command(arg)
+    if cmd == "matches":
+        from .resumes import matches
+        return matches(db)
     if cmd in ("dream", "undream", "dreams"):
         from . import dreams
         if cmd == "dreams" or not arg:
@@ -220,7 +229,7 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
         return summary_text(db, min(days, 90))
     if cmd == "ping":
         host = "chat server" if config.service_role() == "chat-host" else "laptop"
-        return f"🟢 alive · {host} · {time.strftime('%d %b %H:%M')} · {db.count('1=1')} jobs tracked"
+        return f"🟢 {NAME} is alive · {host} · {db.count('1=1')} jobs tracked\n{radar_freshness(db)}"
     if cmd == "questions":
         from .apply.questions import pending
         rows = pending()
@@ -311,7 +320,7 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
         from . import assistant
         assistant.ensure(db)
         return assistant._finish(db, {"chat": chat or str(env("TELEGRAM_CHAT_ID") or "me"),
-                                      "progress": progress or (lambda s: None)}, t, "search_jobs", {"query": arg}, "")
+                                      "progress": progress or (lambda s: None)}, "search_jobs", {"query": arg}, "")
     if cmd == "show":
         j = db.get(jid) if jid else None
         if not j:
@@ -355,64 +364,44 @@ def _dispatch(text: str, db: DB, chat: str, progress=None) -> str | list[str]:
 
 
 
-
 def log(msg: str) -> None:
     print(time.strftime("%H:%M:%S"), msg, flush=True)          # → journalctl --user -u jobhunter-bot
-
 
 def send(api: str, chat: str, text: str, markup: dict | None = None) -> bool:
     """HTML first; if Telegram rejects the HTML, send the same text plain so nothing is ever lost.
     One job card in the message: its outcome buttons come with it."""
     from .outcomes import buttons_for
-    kb = markup or buttons_for(text)
-    for payload in ({"parse_mode": "HTML", "text": text[:4000]},
-                    {"text": html.unescape(re.sub(r"<[^>]+>", "", text))[:4000]}):
+    from .notify import telegram_retry_after
+    kb = markup if markup is not None else buttons_for(text, chat=chat)
+    payload = {"parse_mode": "HTML", "text": text[:4000]}
+    for delay in (0, 1, 3, 5):
+        if delay:
+            time.sleep(delay)
         try:
-            r = requests.post(f"{api}/sendMessage", timeout=20, json={
+            r = requests.post(f"{api}/sendMessage", timeout=8, json={
                 "chat_id": chat, "disable_web_page_preview": True, **payload, **({"reply_markup": kb} if kb else {})})
             if r.ok:
                 return True
-            log(f"sendMessage {r.status_code}: {r.text[:200]}")
+            log(f"sendMessage refused: HTTP {r.status_code}")
+            if r.status_code == 400 and "parse_mode" in payload:
+                payload = {"text": html.unescape(re.sub(r"<[^>]+>", "", text))[:4000]}
+            elif r.status_code == 429 and (retry_after := telegram_retry_after(r)):
+                time.sleep(retry_after)
+            elif r.status_code < 500:
+                break
         except requests.RequestException as exc:
             log(f"sendMessage failed: {type(exc).__name__}")
     return False
 
-
 def _send_resume(api: str, chat: str) -> None:
-    from .apply.runner import my_resume
-    r = my_resume()
-    if not r:
-        send(api, chat, "No resume yet. Send me your PDF and every application will use it.")
-        return
-    try:
-        with open(r, "rb") as fh:
-            response = requests.post(f"{api}/sendDocument", timeout=60, data={"chat_id": chat,
-                          "caption": f"Every application uploads this ({r.name}). Send a new PDF to replace it."},
-                          files={"document": (r.name, fh, "application/pdf")})
-            response.raise_for_status()
-    except (OSError, requests.RequestException) as exc:
-        send(api, chat, f"couldn't send it: {type(exc).__name__}")
-
+    from .resumes import send_current
+    send_current(api, chat, send)
 
 def _document(api: str, tok: str, chat: str, doc: dict) -> None:
-    """A PDF you send becomes the resume every application uploads."""
-    from .resumes import use
-    name = doc.get("file_name") or "file"
-    if doc.get("mime_type") != "application/pdf" and not name.lower().endswith(".pdf"):
-        send(api, chat, "Send your resume as a PDF to make it the one every application uses.")
-        return
-    if (doc.get("file_size") or 0) > 5 * 1024 * 1024:
-        send(api, chat, "That PDF is over 5 MB: most job sites refuse it. Export a smaller one.")
-        return
-    try:
-        info = requests.get(f"{api}/getFile", params={"file_id": doc["file_id"]}, timeout=20).json()
-        data = requests.get(f"https://api.telegram.org/file/bot{tok}/{info['result']['file_path']}", timeout=60).content
-    except (requests.RequestException, KeyError, ValueError) as exc:
-        send(api, chat, f"couldn't download it ({type(exc).__name__}). Send it again.")
-        return
-    ok, msg = use(data=data)
-    send(api, chat, ("✓ Resume " if ok else "✗ Not saved: ") + _e(msg))
-    log(f"resume upload {name}: {'saved' if ok else msg}")
+    from .resumes import upload_reply, receive
+    ok, msg = receive(api, tok, doc)
+    upload_reply(DB(), api, chat, ok, msg, send)
+    log(f"résumé upload: {'saved' if ok else msg}")
 
 
 def _reply(api: str, chat: str, text: str, quoted=()) -> None:
@@ -462,17 +451,18 @@ def _reply(api: str, chat: str, text: str, quoted=()) -> None:
         _send_resume(api, chat)
         return
     parts = reply if isinstance(reply, list) else [reply]       # long replies come as whole pages
-    ok = all(send(api, chat, p) for p in parts)
-    if ok and brief_at and isinstance(reply, list):
-        db.c.execute("INSERT INTO events VALUES ('', ?, 'brief_sent', 'telegram-hi')", (brief_at,))
-        db.c.commit()
+    from . import delivery
+    checkpoint = brief_at if isinstance(reply, list) and getattr(reply, "complete", True) else None
+    delivery.enqueue(db, chat, parts, checkpoint)
+    ok = delivery.drain(db, chat, lambda page, markup: send(api, chat, page, markup))
     log(f"{text[:40]!r} → {'sent' if ok else 'NOT SENT'} ({len(parts)} msg) in {time.time() - t0:.1f}s")
 
-
 def _tick(api: str = "", chat: str = "") -> None:
-    from . import outcomes, urgent
+    from . import delivery, outcomes, urgent
     try:
         db = DB()
+        if api and chat:
+            delivery.drain(db, chat, lambda page, markup: send(api, chat, page, markup))
         if n := urgent.tick(db):
             log(f"sent {n} urgent reminder(s)")
         if api and db.state("ghost_check") != str(dt.date.today()):     # once a day: "no reply in 21 days: ghosted?"
@@ -481,7 +471,6 @@ def _tick(api: str = "", chat: str = "") -> None:
                 send(api, chat, text, kb)
     except Exception as exc:                 # a reminder problem never stops the bot
         log(f"urgent tick failed: {type(exc).__name__}: {exc}")
-
 
 def _configure(api: str, chat: str) -> bool:
     try:
@@ -501,6 +490,26 @@ def _configure(api: str, chat: str) -> bool:
         log(f"startup: Telegram unreachable ({type(exc).__name__}); retrying in the loop")
         return False
 
+def _handle_update(api: str, tok: str, chat: str, bot_id: str, update: dict) -> None:
+    if cq := update.get("callback_query"):
+        from .outcomes import on_button
+        on_button(api, chat, cq)
+        return
+    msg = update.get("message") or update.get("edited_message") or {}
+    if str(msg.get("chat", {}).get("id")) != chat:
+        return
+    if update.get("message") and msg.get("document"):
+        _document(api, tok, chat, msg["document"])
+        return
+    text = msg.get("text") or msg.get("caption") or ""
+    if not text or (morning.requested(text) and not (update.get("message") and msg.get("text"))):
+        return
+    parent = msg.get("reply_to_message") or {}
+    if str((parent.get("from") or {}).get("id")) == bot_id:
+        from .chat_info import card_ids
+        _reply(api, chat, text, card_ids(parent.get("text") or parent.get("caption")))
+    else:
+        _reply(api, chat, text)
 
 def run() -> None:
     from concurrent.futures import ThreadPoolExecutor
@@ -517,7 +526,6 @@ def run() -> None:
     offset = 0
     last_update = 0.0
     configured = False
-    pool = ThreadPoolExecutor(max_workers=1)   # process each chat turn after the preceding turn
     reminders = ThreadPoolExecutor(max_workers=1)
     fails, down = 0, None                   # down: (wall time, monotonic) of the first failed poll
     ticked = 0.0
@@ -528,9 +536,6 @@ def run() -> None:
         # A higher offset would acknowledge a new, lower ID without delivering it.
         if offset and time.time() - last_update >= 86400:
             offset = 0
-        if time.time() - ticked > 60:        # 🚨 urgent alerts: 2 h / 6 h reminders, unpin once applied or skipped
-            ticked = time.time()
-            reminders.submit(_tick, api, chat)
         try:
             r = requests.get(f"{api}/getUpdates", timeout=60, params={"offset": offset, "timeout": 50,       # buttons too:
                              "allowed_updates": '["message","edited_message","callback_query"]'}).json()
@@ -556,9 +561,12 @@ def run() -> None:
             if note and send(api, chat, note):
                 log("sent the offline alert")
         fails, down = 0, None
+        if time.time() - ticked > 60:
+            ticked = time.time()
+            reminders.submit(_tick, api, chat)
         updates = r.get("result", [])
         if resume:
-            # On restart, skip already dispatched items only if the saved checkpoint
+            # On restart, skip already processed items only if the saved checkpoint
             # is present in this pending batch. Older installs saved just tg_offset.
             for i, update in enumerate(updates):
                 if update["update_id"] + 1 == resume:
@@ -571,24 +579,11 @@ def run() -> None:
         else:
             offset = 0  # Telegram has acknowledged the previous batch
         for u in updates:
+            # Keep the update pending in Telegram until its handler finishes.
+            try:
+                _handle_update(api, tok, chat, bot_id, u)
+            except Exception as exc:
+                log(f"update handler failed: {type(exc).__name__}")
+                send(api, chat, "I couldn't finish that request. Check /ping and try again.")
             offset = u["update_id"] + 1
             save_state(tg_offset=offset, tg_bot=bot_id)
-            if cq := u.get("callback_query"):          # an outcome button on a job card
-                from .outcomes import on_button
-                pool.submit(on_button, api, chat, cq)
-                continue
-            msg = u.get("message") or u.get("edited_message") or {}
-            if str(msg.get("chat", {}).get("id")) != chat:
-                log(f"ignored a message from another chat ({str(msg.get('chat', {}).get('id'))[-4:]})")
-                continue                     # not you: ignore
-            if msg.get("document"):
-                pool.submit(_document, api, tok, chat, msg["document"])
-            text = msg.get("text") or msg.get("caption") or ""
-            if not text or (morning.requested(text) and not (u.get("message") and msg.get("text"))):
-                continue
-            parent = msg.get("reply_to_message") or {}
-            if str((parent.get("from") or {}).get("id")) == bot_id:
-                from .chat_info import card_ids
-                pool.submit(_reply, api, chat, text, card_ids(parent.get("text") or parent.get("caption")))
-            else:
-                pool.submit(_reply, api, chat, text)

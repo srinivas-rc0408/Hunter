@@ -23,7 +23,8 @@ from . import config
 from .config import env
 from .util import console
 
-INCLUDE = ["data/jobs.db", "data/answers.yaml", "data/state.json", "data/covers", "data/resumes",
+INCLUDE = ["data/jobs.db", "data/answers.yaml", "data/questions.yaml", "data/state.json", "data/covers", "data/resumes",
+           "data/resume-profile.json", "data/resume-versions.json", "data/resume-history",
            "config/private.yaml", "config/advantages.yaml", "config/resume.pdf", "docs/private", "hunter", ".env"]
 
 
@@ -98,11 +99,13 @@ def _openssl(args: list[str], key: str) -> None:
 
 
 def backup(keep: int = 8) -> Path:
+    if keep < 1:
+        raise ValueError("keep must be at least 1")
     key = env("STATE_KEY")
     if not key:
         sys.exit("STATE_KEY missing in .env: run `hunt secrets` once first")
     home = config.home()
-    out = backup_dir() / f"jobhunter-{dt.datetime.now():%Y%m%d-%H%M}.tar.gz.enc"
+    out = backup_dir() / f"jobhunter-{dt.datetime.now():%Y%m%d-%H%M%S-%f}.tar.gz.enc"
     with tempfile.TemporaryDirectory() as td:
         tar = Path(td) / "b.tar.gz"
         with tarfile.open(tar, "w:gz") as tf:
