@@ -39,7 +39,7 @@ jobs:
       TZ: Asia/Kolkata
       SCAN_MODE: ${{ inputs.mode || (github.event.schedule == '52 */3 * * *' && 'full' || 'light') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
       - name: Check secrets
         run: |
@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
           cache: pip
