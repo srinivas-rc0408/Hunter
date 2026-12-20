@@ -186,7 +186,7 @@ def command(arg):
             except (ValueError, TypeError, KeyError):
                 return False
         raw = llm.chat(prompt, text, temperature=0, max_tokens=7000, timeout=60, valid=valid, models=_models(),
-                       deadline=time.monotonic() + 120)
+                       deadline=time.monotonic() + 120, json_mode=True)
         if not raw or not valid(raw):
             return "I couldn't extract a source-checked profile. Your facts were not replaced. Retry /profile review."
         proposal = validate(raw, text)

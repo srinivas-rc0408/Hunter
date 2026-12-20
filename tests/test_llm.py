@@ -84,6 +84,16 @@ class Chain(unittest.TestCase):
         self.llm.PRESETS.clear(); self.llm.PRESETS.update(self.saved)
         os.environ["LLM_PROVIDER"] = "none"
 
+    def test_assistant_requests_json_mode_without_changing_plain_chat(self):
+        from jobhunter import assistant
+        os.environ["NVIDIA_API_KEY"] = "good"
+        Fake.reply = '{"answer":"Hello"}'
+        result = assistant._ask("User: Hello", models=[Fake.models[0]])
+        self.assertEqual(assistant._parse(result), {"answer": "Hello"})
+        self.assertEqual(Fake.log[-1][2]["response_format"], {"type": "json_object"})
+        self.llm.chat("system", "hello")
+        self.assertNotIn("response_format", Fake.log[-1][2])
+
     def test_keys_from_every_form(self):
         os.environ["NVIDIA_API_KEYS"] = "a, b,a"
         os.environ["NVIDIA_API_KEY"] = "c"

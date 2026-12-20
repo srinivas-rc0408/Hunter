@@ -424,7 +424,7 @@ def _ask(user: str, models: list[str] | None = None, timeout: float = 8, *, dead
     if deadline is None:
         deadline = time.monotonic() + MODEL_BUDGET
     return llm.chat(_system(), user, temperature=0, max_tokens=950, models=models or _models(), timeout=timeout,
-                    provs=("nvidia",), valid=lambda x: _parse(x) is not None, deadline=deadline)
+                    provs=("nvidia",), valid=lambda x: _parse(x) is not None, deadline=deadline, json_mode=True)
 
 
 NO = re.compile(r"^(?:no|n|nope|cancel|stop|don'?t|do not|never ?mind|leave it)\W*$", re.I)

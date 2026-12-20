@@ -283,7 +283,7 @@ def _system_for(prov: str, model: str, system: str) -> str:
 
 
 def _post(p: dict, model: str, key: str | None, system: str, user: str, temperature: float,
-          max_tokens: int, timeout: float | None = None) -> tuple[int, str | None]:
+          max_tokens: int, timeout: float | None = None, *, json_mode: bool = False) -> tuple[int, str | None]:
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -293,7 +293,8 @@ def _post(p: dict, model: str, key: str | None, system: str, user: str, temperat
                               "model": model, "temperature": temperature, "max_tokens": max_tokens,
                               "stream": False,
                               "messages": [{"role": "system", "content": _system_for(p["prov"], model, system)},
-                                           {"role": "user", "content": user}]})
+                                           {"role": "user", "content": user}],
+                              **({"response_format": {"type": "json_object"}} if json_mode else {})})
         if not r.ok:
             return r.status_code, None
         return 200, clean(r.json()["choices"][0]["message"].get("content"))
@@ -308,11 +309,12 @@ LAST: dict = {}   # provider/model/key that answered last (shown by `hunt llm --
 
 def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900,
          models: list[str] | None = None, timeout: float | None = None, provs=None,
-         valid=None, deadline: float | None = None) -> str | None:
+         valid=None, deadline: float | None = None, json_mode: bool = False) -> str | None:
     """Reply text, or None if every key, model and provider failed.
     models: cloud models to try first, in order (the assistant's fastest valid-JSON picks); timeout: per cloud call;
     provs: only these providers; valid(text) -> bool: a reply that fails it counts as a failure (next model).
-    deadline: optional monotonic time after which no further request starts."""
+    deadline: optional monotonic time after which no further request starts.
+    json_mode: request a JSON object from the API; valid still checks the response."""
     if deadline is not None and time.monotonic() >= deadline:
         return None
     providers = _providers(provs, deadline)
@@ -336,7 +338,8 @@ def chat(system: str, user: str, temperature: float = 0.3, max_tokens: int = 900
                     if remaining <= 0:
                         return None
                     call_timeout = min(call_timeout or TIMEOUT.get(prov, 120), remaining)
-                code, text = _post(p, model, k, system, user, temperature, max_tokens, call_timeout)
+                code, text = _post(p, model, k, system, user, temperature, max_tokens, call_timeout,
+                                   **({"json_mode": True} if json_mode else {}))
                 if code == 200 and text and valid and not valid(text):
                     code = 0                            # answered, but not what was asked for: next model
                 if code == 200 and text:
