@@ -569,7 +569,9 @@ the time collection begins; it cannot guarantee complete historical coverage.
 
 Encrypted backups include the SQLite queue, news archive, chat history, reviewed
 profile, all configuration files, résumé versions and PDF history. Backups older than
-48 hours are flagged by `/health` and `hunt doctor`. For recovery, stop writing services,
+48 hours are flagged by `/health` and `hunt doctor`. A backup appears in the
+completed-backup list only after encryption finishes successfully; a failed
+attempt leaves existing backups intact. For recovery, stop writing services,
 check out the desired code checkpoint, restore the backup with its `STATE_KEY`,
 then restart services. Verify a backup in a separate `JOBHUNTER_HOME` first; never
 run a restoration test over the active database. Forgotten data may still exist

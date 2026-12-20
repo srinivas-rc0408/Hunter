@@ -333,12 +333,37 @@ class LLM(unittest.TestCase):
 
 
 class Backup(unittest.TestCase):
+    def test_failed_encryption_never_publishes_or_prunes_backups(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from jobhunter import ops
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            previous = folder / "jobhunter-20000101-000000.tar.gz.enc"
+            previous.write_bytes(b"previous complete backup")
+            def fail(args, key):
+                pending = Path(args[args.index("-out") + 1])
+                self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(list(folder.glob("jobhunter-*.tar.gz.enc")), [previous])
+                pending.write_bytes(b"incomplete output")
+                raise subprocess.CalledProcessError(1, "openssl")
+            with mock.patch.object(ops, "backup_dir", return_value=folder), \
+                    mock.patch.object(ops, "_openssl", side_effect=fail):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    ops.backup(keep=1)
+            self.assertEqual(list(folder.iterdir()), [previous])
+            self.assertEqual(previous.read_bytes(), b"previous complete backup")
+
     def test_roundtrip(self):
         from jobhunter import ops
         (HOME / "data" / "answers.yaml").write_text("q: {answer: '1'}\n")
         DB().upsert(Job("AI Engineer", "Backup Co", "Bengaluru"))
         f = ops.backup()
         self.assertTrue(f.name.endswith(".tar.gz.enc"))
+        self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(f.parent.glob(".backup-*.pending")), [])
         self.assertNotIn(b"Backup Co", f.read_bytes())               # encrypted
         (HOME / "data" / "answers.yaml").unlink()
         ops.restore(str(f))

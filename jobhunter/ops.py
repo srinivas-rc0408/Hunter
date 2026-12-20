@@ -123,12 +123,16 @@ def backup(keep: int = 8) -> Path:
                     p = snap
                 if p.exists():
                     tf.add(p, arcname=rel)
-        old_mask = os.umask(0o077)              # the encrypted file is owner-only from its first byte
+        # Publish only completed backups; temporary files are owner-only from creation.
+        with tempfile.NamedTemporaryFile(dir=out.parent, prefix=".backup-", suffix=".pending", delete=False) as f:
+            pending = Path(f.name)
         try:
-            _openssl(["-salt", "-in", str(tar), "-out", str(out)], key)
+            _openssl(["-salt", "-in", str(tar), "-out", str(pending)], key)
+            with pending.open("rb") as encrypted:
+                os.fsync(encrypted.fileno())
+            pending.replace(out)
         finally:
-            os.umask(old_mask)
-    os.chmod(out, 0o600)
+            pending.unlink(missing_ok=True)
     old = sorted(backup_dir().glob("jobhunter-*.tar.gz.enc"))[:-keep]
     for f in old:
         f.unlink()
