@@ -58,7 +58,7 @@ targets:
   max_posting_age_days: 45           # older private postings are dropped (usually filled); govt exempt
 
 # Dream companies get alerts at a lower score and jump the apply queue.
-# Names are matched loosely ("Aditya Birla Capital" counts as Aditya Birla).
+# Names are matched loosely (a parent company name matches its subsidiaries).
 # Target companies are personal: set dream_companies and dream_aliases in
 # config/private.yaml. They are merged over this file at load time.
 dream_companies: []
