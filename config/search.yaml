@@ -26,8 +26,10 @@ queries:
   - {term: "computer vision engineer fresher", job_type: fulltime}
   - {term: "FastAPI developer", job_type: fulltime}
   - {term: "RAG developer", job_type: fulltime}
-  - {term: "Aditya Birla", job_type: null}      # target-company sweep (names are yours; see private.yaml)
-  - {term: "Birlasoft", job_type: null}         # target-company sweep (names are yours; see private.yaml)
+  # No target-company name sweeps here: company names are personal and live in
+  # `dream_companies` in config/private.yaml (git-ignored). Those companies are
+  # still reached two ways: score.py gives them the dream bonus, and their
+  # career pages are watched directly via config/companies.yaml.
 
 # Karnataka only (your rule). "Remote" results are kept only if remote-in-India.
 locations:

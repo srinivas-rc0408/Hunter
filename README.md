@@ -69,7 +69,7 @@ Actions; the apply bot runs on the laptop. Claude Code is optional (`/jobhunter`
 | --- | --- |
 | **Location** | Karnataka only (+ remote-India). Everything else is dropped before scoring. |
 | **Fresher fit** | Senior/lead/manager titles and posts asking 2+ years are dropped (dream companies kept with a penalty). |
-| **Pay floors** | Full-time below **₹6 LPA** dropped (target 8+ ranks higher). Internships below ₹15k/month dropped (₹30k+ ranks higher). Unlisted pay kept. Govt exempt. |
+| **Pay floors** | Set `targets` in `config/private.yaml`: postings below your full-time floor or stipend floor are dropped, and your target figures rank higher. Unlisted pay kept. Govt exempt. |
 | **Dream companies** | Set `dream_companies` in `config/private.yaml`: +15 score, lower alert bar, front of the apply queue, career pages watched directly. |
 | **You check, then submit** | The bot fills the real form, then a JobHunter panel on the page lists every field, its value and its source. You fix anything on the page and press Submit. Nothing is sent before that. (`hunt apply --auto`: no panel, auto-sends only forms where every field is a fact you gave.) |
 | **Learns your fixes** | Every value you change on the form (or with ✎ in the Review Center, or `/fix` in Telegram) is saved as your answer and wins over the bot's own choice on every future form. |

@@ -89,3 +89,19 @@ answers:
   expected_stipend_month: null      # internships (decided for you: Bengaluru AI/ML median band)
 
 unconfirmed: [education.1.year]
+
+# --- test-only values (made up) -----------------------------------------
+# score.py reads a top-level `targets` block, not `scoring.targets`.
+targets:
+  min_stipend_inr_month: 15000
+  good_stipend_inr_month: 30000
+  min_ctc_inr_year: 600000
+  good_ctc_inr_year: 800000
+
+dream_companies:
+  - Northwind Industries
+  - Contoso Software
+  # Add more of yours below.
+dream_aliases:
+  Northwind Industries: [northwind, "northwind capital", "northwind fashion", nwi]
+  Contoso Software: [contoso, "contoso soft"]

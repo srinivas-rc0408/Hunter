@@ -148,8 +148,8 @@ DIGEST_TO=<your Gmail address>
 nano config/private.yaml
 ```
 - `marital_status: Single` (if true; some govt forms ask)
-- `sc_subgroup: A` / `B` / `C`. Karnataka splits SC posts 6/6/5% into groups since Dec 2025. Find your
-  caste in the Social Welfare Department's group list (or ask the Tahsildar office). This decides
+- `sc_subgroup: A` / `B` / `C`, only if it applies to you. Karnataka splits SC posts 6/6/5% into
+  groups since Dec 2025. The Social Welfare Department publishes the group list. This decides
   which vacancy column you compete in on every state post. Don't guess.
 - Check: phone, both pincodes, parents' names, marks 88.8 / 82.5, DOB.
 
@@ -348,7 +348,7 @@ hunt company birla          # type part of a name
    your tracker, Wikidata, or "exactly as typed").
 2. It finds the company's careers page and hiring platform by itself: Greenhouse, Lever, Ashby,
    Workday, SmartRecruiters, Workable, Recruitee, Keka, Darwinbox, Zoho Recruit, SuccessFactors,
-   your target companies's site, or schema.org job data. JavaScript-only pages are rendered in Chromium.
+   a company's own site, or schema.org job data. JavaScript-only pages are rendered in Chromium.
 3. You get every listing: posted date (🔥 = today), role, location (KA = Karnataka), type, where it
    was found (company site / LinkedIn / Naukri / Indeed / your tracker), fit score, your status.
 4. Then type `apply 1,3` · `preview 2` · `track 1-4` · `show 3` · `open 3` · `watch` · `links` · `all` · `q`.
@@ -365,8 +365,8 @@ referred you, `ref` lists them all. The tracker gets Referral name / status / da
 The name is only what you type: nothing is looked up on LinkedIn.
 
 Your dream companies are read straight from their own sites, not just job boards:
-your target companies (careers.adityabirla.com → PeopleStrong apply links, with each job's closing date)
-and your target companies (SuccessFactors).
+target-company career sites (PeopleStrong apply links with each closing date, and SuccessFactors boards).
+The names and hosts come from `config/private.yaml`.
 
 ## Questions (the bot never guesses)
 
@@ -491,7 +491,7 @@ Without Claude Code:
 | `ollama ps` shows CPU, not GPU | Model too big for 4 GB, or `ollama` (CPU build) installed: `sudo pacman -S ollama-cuda`, use `qwen3:4b` |
 | Disk full | `rm -rf data/screens/*` (screenshots) and `data/logs/*`. The jobs database is small |
 | Company search finds no platform | Run `hunt company "<name>" --refresh`. If it still says none, the company only posts on job boards, and those results are still shown. Add its careers URL to `config/company_directory.yaml` (`careers:`) and search again |
-| your target companies shows 0 listings | Chromium is needed for that site: `python -m playwright install chromium` (laptop). The cloud installs it for full scans |
+| A target company shows 0 listings | Chromium is needed for that site: `python -m playwright install chromium` (laptop). The cloud installs it for full scans |
 | A question has the wrong answer saved | Edit or delete that line in `data/answers.yaml` |
 | New laptop / disk died | see "Disaster recovery" |
 
