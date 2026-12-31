@@ -26,8 +26,8 @@ queries:
   - {term: "computer vision engineer fresher", job_type: fulltime}
   - {term: "FastAPI developer", job_type: fulltime}
   - {term: "RAG developer", job_type: fulltime}
-  - {term: "Aditya Birla", job_type: null}      # dream company sweep
-  - {term: "Birlasoft", job_type: null}         # dream company sweep
+  - {term: "Aditya Birla", job_type: null}      # target-company sweep (names are yours; see private.yaml)
+  - {term: "Birlasoft", job_type: null}         # target-company sweep (names are yours; see private.yaml)
 
 # Karnataka only (your rule). "Remote" results are kept only if remote-in-India.
 locations:

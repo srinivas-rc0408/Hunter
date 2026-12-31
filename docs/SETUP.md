@@ -348,7 +348,7 @@ hunt company birla          # type part of a name
    your tracker, Wikidata, or "exactly as typed").
 2. It finds the company's careers page and hiring platform by itself: Greenhouse, Lever, Ashby,
    Workday, SmartRecruiters, Workable, Recruitee, Keka, Darwinbox, Zoho Recruit, SuccessFactors,
-   Aditya Birla's site, or schema.org job data. JavaScript-only pages are rendered in Chromium.
+   your target companies's site, or schema.org job data. JavaScript-only pages are rendered in Chromium.
 3. You get every listing: posted date (🔥 = today), role, location (KA = Karnataka), type, where it
    was found (company site / LinkedIn / Naukri / Indeed / your tracker), fit score, your status.
 4. Then type `apply 1,3` · `preview 2` · `track 1-4` · `show 3` · `open 3` · `watch` · `links` · `all` · `q`.
@@ -365,8 +365,8 @@ referred you, `ref` lists them all. The tracker gets Referral name / status / da
 The name is only what you type: nothing is looked up on LinkedIn.
 
 Your dream companies are read straight from their own sites, not just job boards:
-Aditya Birla Group (careers.adityabirla.com → PeopleStrong apply links, with each job's closing date)
-and Birlasoft (SuccessFactors).
+your target companies (careers.adityabirla.com → PeopleStrong apply links, with each job's closing date)
+and your target companies (SuccessFactors).
 
 ## Questions (the bot never guesses)
 
@@ -491,7 +491,7 @@ Without Claude Code:
 | `ollama ps` shows CPU, not GPU | Model too big for 4 GB, or `ollama` (CPU build) installed: `sudo pacman -S ollama-cuda`, use `qwen3:4b` |
 | Disk full | `rm -rf data/screens/*` (screenshots) and `data/logs/*`. The jobs database is small |
 | Company search finds no platform | Run `hunt company "<name>" --refresh`. If it still says none, the company only posts on job boards, and those results are still shown. Add its careers URL to `config/company_directory.yaml` (`careers:`) and search again |
-| Aditya Birla shows 0 listings | Chromium is needed for that site: `python -m playwright install chromium` (laptop). The cloud installs it for full scans |
+| your target companies shows 0 listings | Chromium is needed for that site: `python -m playwright install chromium` (laptop). The cloud installs it for full scans |
 | A question has the wrong answer saved | Edit or delete that line in `data/answers.yaml` |
 | New laptop / disk died | see "Disaster recovery" |
 

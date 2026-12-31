@@ -4,7 +4,7 @@
   Telegram: /dream Zoho        /undream Zoho                   /dreams
 
 A dream company gets +15 score, alerts at a lower bar, jumps the apply queue, and its
-careers site is watched directly. The list lives in config/profile.yaml (it's public: company
+careers site is watched directly. The list lives in config/private.yaml (never committed: company
 names only), so the change is committed and pushed for the cloud radar too.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def find(name: str) -> str | None:
 
 
 def _profile_file():
-    return config.path("config", "profile.yaml")
+    return config.path("config", "private.yaml")
 
 
 def _item(name: str) -> str:
@@ -116,7 +116,8 @@ def git_push(msg: str) -> str:
     try:
         if subprocess.run(["git", "-C", home, "rev-parse"], capture_output=True).returncode:
             return "not a git repo: the cloud radar won't see it"
-        subprocess.run(["git", "-C", home, "add", "config/profile.yaml"], check=True, capture_output=True)
+        # private.yaml is git-ignored on purpose; nothing to stage.
+        pass
         c = subprocess.run(["git", "-C", home, "commit", "-q", "-m", msg, "--", "config/profile.yaml"],
                            capture_output=True, text=True)
         if c.returncode and "nothing to commit" not in (c.stdout + c.stderr):
