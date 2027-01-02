@@ -45,10 +45,10 @@ targets:
   # Stipend floor (decided for you): Bengaluru AI/ML interns usually get
   # ₹20k–₹50k/month. Below ₹15k is mostly unpaid "certificate" internships,
   # so those are dropped. Unlisted stipends are kept, since most posts hide pay.
-  min_stipend_inr_month: 15000
-  good_stipend_inr_month: 30000      # ranked higher at or above this
-  min_ctc_inr_year: 600000           # your floor: 6 LPA (govt posts exempt)
-  good_ctc_inr_year: 800000          # your target: 8+ LPA ranks higher
+  # Pay thresholds are personal. Set them in config/private.yaml, which is
+  # git-ignored and deep-merged over this file (see jobhunter/config.py).
+  # Keys: min_stipend_inr_month, good_stipend_inr_month,
+  #       min_ctc_inr_year, good_ctc_inr_year.
   earliest_start: 2026-11-17         # available from this week
   exclude_title_words: [senior, "sr.", "sr ", staff, principal, lead, manager, director, head,
                         architect, "vp", "10+", "5+ years", "sales", "marketing", "bpo",
@@ -58,16 +58,11 @@ targets:
   max_posting_age_days: 45           # older private postings are dropped (usually filled); govt exempt
 
 # Dream companies get alerts at a lower score and jump the apply queue.
-# Names are matched loosely ("Aditya Birla Capital" counts as Aditya Birla).
-dream_companies:
-  - Aditya Birla Group               # Aditya Birla Capital, Hindalco, Grasim, UltraTech, ABFRL, ABG D&A
-  - Birlasoft                        # CK Birla Group IT company, Bengaluru office
-  # Add more of yours below. Suggestions for your profile with Bengaluru teams:
-  # NVIDIA, Google, Microsoft, Sarvam AI, Amazon, Atlassian, ISRO, DRDO CAIR
-dream_aliases:
-  Aditya Birla Group: [aditya birla, abg, hindalco, grasim, ultratech, "aditya birla capital",
-                       "aditya birla fashion", abfrl, "birla carbon", "novelis"]
-  Birlasoft: [birlasoft, "birla soft"]
+# Names are matched loosely (a parent company name matches its subsidiaries).
+# Target companies are personal: set dream_companies and dream_aliases in
+# config/private.yaml. They are merged over this file at load time.
+dream_companies: []
+dream_aliases: {}
 
 skills:                              # copied from your resume PDF (Technical Skills section)
   languages: [Python, Java, C, C++, JavaScript, TypeScript, SQL, Bash]

@@ -44,7 +44,7 @@ manual:
   - {company: Atlassian, careers: "https://www.atlassian.com/company/careers/all-jobs?location=India"}
 
 # Career pages with no public API: watched for new job links (diffed each scan).
-# Dream companies live here too, so a new Birla posting reaches you fast even
+# Target companies live here too, so a new posting from one reaches you fast even
 # before LinkedIn indexes it.
 watch:
   - {company: Aditya Birla Group, url: "https://careers.adityabirla.com/leadership-programs", dream: true,

@@ -26,7 +26,7 @@ what a site looks like: open it, read it, then change code.
 | Tests | `tests/` | 102 + 157 hunter-skill, all pass |
 
 Live problems seen on 18 Nov (before 1.6.1, which targets them):
-- LinkedIn "no apply button" on Barclays and Qualcomm; "took too long" on Birlasoft, The Wedding
+- LinkedIn "no apply button" on Barclays and Qualcomm; "took too long" on some target companies, The Wedding
   Company, NURY. 1.6.1 finds Apply by accessible name (button or link) and follows company-site tabs.
   When it still fails it prints `buttons on the page: …` and saves the page to `data/screens/<id>-page.html`.
 
@@ -37,7 +37,7 @@ Live problems seen on 18 Nov (before 1.6.1, which targets them):
    Don't add guessed defaults to `apply/fields.py`.
 2. **Nothing is sent without him:** default mode is `check` (panel → he presses Submit). Don't weaken
    `flows.gate()` or `flows.checking()` unless he asks. `--auto` sends only all-basic forms.
-3. **Category stays private:** caste/SC is used only for govt eligibility, never typed into private forms,
+3. **Category stays private:** any reservation category is read from private.yaml for govt eligibility only, never typed into private-sector forms,
    never learned (`panel.NEVER_LEARN`).
 4. **Public repo:** personal data lives only in gitignored files (`config/private.yaml`, `config/resume.pdf`,
    `config/advantages.yaml`, `docs/private/`, `data/`, `.env`). `tests/test_review.py::PrivacyGuard` must pass.
@@ -78,7 +78,7 @@ When the scripted flow can't find Apply / Next / Continue / Review / Submit:
 company site" redirect. Fix and add fixtures the same way.
 
 ### Task 4: Company career sites live
-Birlasoft (`jobs.birlasoft.com`, SuccessFactors), Aditya Birla Group (`careers.adityabirla.com` → PeopleStrong),
+target-company career sites (SuccessFactors and PeopleStrong boards; hosts come from `config/private.yaml`),
 one Greenhouse, one Lever, one Workday job. Multi-page forms must re-fill each page after "moved"
 (`flows.check_form`). Workday needs an account: stop and ask him, never create one.
 
@@ -86,7 +86,7 @@ one Greenhouse, one Lever, one Workday job. Multi-page forms must re-fill each p
 With the bot running (`systemctl --user restart jobhunter-bot`), send each and confirm the reply:
 `ping`, `help`, `top 5`, `review`, `/form_<id>`, `/fix_<id> 1 <value>` (then confirm `data/answers.yaml`),
 `/check_<id>` (opens on the laptop), `/approve_<id>`, `dream Zoho`, `undream Zoho`, `dreams`, `resume`,
-sending a PDF, `/company Birlasoft`, `questions`. Watch `journalctl --user -u jobhunter-bot -f`.
+sending a PDF, `/company <name>`, `questions`. Watch `journalctl --user -u jobhunter-bot -f`.
 Fix any reply that fails or reads badly; every reply must stay valid Telegram HTML (`tests/test_ops.py`).
 
 ### Task 6: Cloud radar

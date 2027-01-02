@@ -4,7 +4,7 @@
   Telegram: /dream Zoho        /undream Zoho                   /dreams
 
 A dream company gets +15 score, alerts at a lower bar, jumps the apply queue, and its
-careers site is watched directly. The list lives in config/profile.yaml (it's public: company
+careers site is watched directly. The list lives in config/private.yaml (never committed: company
 names only), so the change is committed and pushed for the cloud radar too.
 """
 from __future__ import annotations
@@ -28,7 +28,7 @@ def find(name: str) -> str | None:
 
 
 def _profile_file():
-    return config.path("config", "profile.yaml")
+    return config.path("config", "private.yaml")
 
 
 def _item(name: str) -> str:
@@ -112,17 +112,14 @@ def after_change(name: str, added: bool, watch: bool = True, push: bool = True) 
 
 
 def git_push(msg: str) -> str:
+    """The dream list lives in config/private.yaml, which git ignores.
+
+    This used to `git commit config/profile.yaml` and report "pushed": wrong
+    twice over, since the list is no longer in that file and nothing reached
+    the cloud radar. Tell the user the one command that does.
+    """
     home = str(config.home())
-    try:
-        if subprocess.run(["git", "-C", home, "rev-parse"], capture_output=True).returncode:
-            return "not a git repo: the cloud radar won't see it"
-        subprocess.run(["git", "-C", home, "add", "config/profile.yaml"], check=True, capture_output=True)
-        c = subprocess.run(["git", "-C", home, "commit", "-q", "-m", msg, "--", "config/profile.yaml"],
-                           capture_output=True, text=True)
-        if c.returncode and "nothing to commit" not in (c.stdout + c.stderr):
-            return "saved here; git commit failed: run `git push` yourself"
-        p = subprocess.run(["git", "-C", home, "push", "-q"], capture_output=True, text=True, timeout=60)
-        return "pushed: the cloud radar uses it from its next run" if p.returncode == 0 else \
-            "saved and committed here; push failed (offline?): run `git push` later"
-    except (OSError, subprocess.SubprocessError) as exc:
-        return f"saved here; git failed ({type(exc).__name__}): run `git push` later"
+    if subprocess.run(["git", "-C", home, "rev-parse"], capture_output=True).returncode:
+        return "saved locally: this folder is not a git repo, so the cloud radar won't see it"
+    return "saved to config/private.yaml. Run `hunt secrets --push` to send it to the cloud radar"
+

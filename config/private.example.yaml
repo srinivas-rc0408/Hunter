@@ -42,7 +42,7 @@ location:
 # Govt-only. Never typed into a private company's form.
 category: GM
 category_state: Karnataka
-caste_certificate: true              # you have it. Confirm it's the CENTRAL format for central posts
+caste_certificate: false             # set true if you hold one; central posts need the CENTRAL format
 sc_subgroup: null                    # Karnataka 6-6-5 internal quota: A, B or C (see docs/private/GOVT_GUIDE.md)
 pwd: false
 ex_serviceman: false
@@ -85,5 +85,20 @@ exams:
        score: null, rank: null, valid_until: 2030-03-31}
 
 answers:
-  expected_ctc_lpa: 8                # what you ask for (you: "at least 6+ or 8+ LPA")
+  expected_ctc_lpa: 0                # what you ask for, in LPA
   expected_stipend_month: 30000      # internships (decided for you: Bengaluru AI/ML median band)
+
+# --- Personal thresholds (examples only; set your own) -------------------
+# score.py reads a TOP-LEVEL `targets` block (jobhunter/score.py:170).
+# Nesting these under `scoring:` means they are silently ignored.
+targets:
+  min_stipend_inr_month: 0            # drop postings below this stipend
+  good_stipend_inr_month: 0           # rank at or above this higher
+  min_ctc_inr_year: 0                 # your own floor
+  good_ctc_inr_year: 0                # your own target
+
+# Companies you want alerted at a lower score. Example values only.
+dream_companies:
+  - Example Corp
+dream_aliases:
+  Example Corp: [example, "example corp"]

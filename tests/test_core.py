@@ -66,14 +66,14 @@ class Scoring(unittest.TestCase):
             self.assertEqual(J(t).status, "filtered", t)
 
     def test_dream_company_bonus(self):
-        self.assertEqual(is_dream("Aditya Birla Capital Ltd"), "Aditya Birla Group")
-        self.assertEqual(is_dream("Birlasoft Limited"), "Birlasoft")
-        self.assertIsNone(is_dream("Birla Institute of Technology"))
-        d = J("Data Scientist", "Aditya Birla Capital", description="Python SQL")
+        self.assertEqual(is_dream("Northwind Capital Ltd"), "Northwind Industries")
+        self.assertEqual(is_dream("Contoso Software Limited"), "Contoso Software")
+        self.assertIsNone(is_dream("Northwood Institute of Technology"))
+        d = J("Data Scientist", "Northwind Capital", description="Python SQL")
         n = J("Data Scientist", "Nobody Ltd", description="Python SQL")
         self.assertTrue(d.dream)
         self.assertEqual(d.score - n.score, 15)
-        self.assertEqual(J("AI Engineer", "Birlasoft", description="2-4 years").status, "new")  # dream keeps it, penalised
+        self.assertEqual(J("AI Engineer", "Contoso Software", description="2-4 years").status, "new")  # dream keeps it, penalised
 
     def test_ranking(self):
         good = J("Machine Learning Engineer Intern", description="Python PyTorch LLMs RAG FastAPI", job_type="internship",

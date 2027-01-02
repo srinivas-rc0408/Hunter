@@ -214,7 +214,7 @@ class Fixes(unittest.TestCase):
 
 class Dreams(unittest.TestCase):
     def setUp(self):
-        self.f = config.path("config", "profile.yaml")
+        self.f = config.path("config", "private.yaml")
         self.orig = self.f.read_text()
 
     def tearDown(self):
@@ -235,11 +235,11 @@ class Dreams(unittest.TestCase):
 
     def test_remove_with_aliases_block(self):
         from jobhunter import dreams
-        self.assertTrue(dreams.remove("Aditya Birla Group")[0])
+        self.assertTrue(dreams.remove("Northwind Industries")[0])
         prof = config.cfg("profile")
-        self.assertNotIn("Aditya Birla Group", prof["dream_companies"])
-        self.assertNotIn("Aditya Birla Group", prof.get("dream_aliases") or {})
-        self.assertIn("Birlasoft", prof["dream_aliases"])
+        self.assertNotIn("Northwind Industries", prof["dream_companies"])
+        self.assertNotIn("Northwind Industries", prof.get("dream_aliases") or {})
+        self.assertIn("Contoso Software", prof["dream_aliases"])
 
     def test_telegram_dream(self):
         from jobhunter import bot, dreams
