@@ -437,7 +437,7 @@ yourself, then `hunt mark <id> applied`.
 - `hunt doctor`: everything ✓
 - `hunt update`: pull fixes, refresh Chromium. Then `systemctl --user restart jobhunter-review jobhunter-bot`
 - `hunt answers`: check what the bot learned from you; edit `data/answers.yaml` if anything is wrong
-- `hunt calendar` and `hunt advantages`: deadlines and SC/state benefits still open
+- `hunt calendar` and `hunt advantages`: deadlines and any category or state benefits still open
 - Backup runs daily at 21:00 by itself. Once a month, copy the newest file in `~/jobhunter-backups` to Google Drive or a USB stick.
 
 ---
